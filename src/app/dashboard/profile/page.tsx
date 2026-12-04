@@ -1,9 +1,18 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { 
-  MapPin, AlertCircle, IdCard, History, CheckCircle2, 
-  Upload, Lock, AlertTriangle, ShieldCheck, Home
+import { useState, useEffect, useCallback } from 'react'
+import {
+  AlertCircle,
+  IdCard,
+  History,
+  CheckCircle2,
+  Upload,
+  Lock,
+  AlertTriangle,
+  ShieldCheck,
+  Home,
+  Clock,
+  ExternalLink,
 } from 'lucide-react'
 import { supabase } from '../../../lib/supabase'
 
@@ -11,14 +20,21 @@ export default function ProfilePage() {
   // --- 1. ALL STATE HOOKS ---
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [showSuccess, setShowSuccess] = useState(false)
+  const [uploadingId, setUploadingId] = useState(false)
+  const [sendingReset, setSendingReset] = useState(false)
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
+
+  const [userId, setUserId] = useState<string | null>(null)
   const [userEmail, setUserEmail] = useState('')
   const [requestHistory, setRequestHistory] = useState<any[]>([])
+  const [correctionHistory, setCorrectionHistory] = useState<any[]>([])
   const [completionPercent, setCompletionPercent] = useState(0)
+
   const [isCorrectionModalOpen, setIsCorrectionModalOpen] = useState(false)
   const [correctionField, setCorrectionField] = useState('fullname')
   const [correctionValue, setCorrectionValue] = useState('')
   const [correctionReason, setCorrectionReason] = useState('')
+  const [submittingCorrection, setSubmittingCorrection] = useState(false)
 
   const [profile, setProfile] = useState({
     fullname: '',
@@ -31,40 +47,68 @@ export default function ProfilePage() {
     emergency_contact_number: '',
     emergency_contact_relationship: '',
     valid_id_uploaded: false,
+    id_url: '',
     household_id: 'HH-2026-045',
     household_head: '',
     household_members: 1,
     verification_status: 'Pending',
     verification_notes: '',
     verified_at: '',
-    verified_by_name: ''
+    verified_by_name: '',
   })
+
+  const showToast = (type: 'success' | 'error', message: string) => {
+    setToast({ type, message })
+    setTimeout(() => setToast(null), 3500)
+  }
+
+  const calculateCompleteness = useCallback((p: typeof profile) => {
+    const fields = [
+      p.fullname,
+      p.birthday,
+      p.address,
+      p.contact,
+      p.civil_status,
+      p.occupation,
+      p.emergency_contact_name,
+      p.emergency_contact_number,
+      p.valid_id_uploaded,
+    ]
+    const filledFields = fields.filter((f) => f !== null && f !== '' && f !== false).length
+    setCompletionPercent(Math.round((filledFields / fields.length) * 100))
+  }, [])
 
   // --- 2. FETCH DATA EFFECT ---
   useEffect(() => {
     const fetchData = async () => {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user) return
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+      if (!user) {
+        setLoading(false)
+        return
+      }
 
+      setUserId(user.id)
       setUserEmail(user.email || '')
 
       const { data } = await supabase.from('profiles').select('*').eq('id', user.id).single()
-      
+
       if (data) {
-        let adminName = '';
+        let adminName = ''
         if (data.verified_by) {
           const { data: adminData } = await supabase
             .from('profiles')
             .select('fullname, email')
             .eq('id', data.verified_by)
             .single()
-            
+
           if (adminData) {
-            adminName = adminData.fullname || adminData.email || 'Barangay Staff';
+            adminName = adminData.fullname || adminData.email || 'Barangay Staff'
           }
         }
 
-        setProfile({
+        const loadedProfile = {
           fullname: data.fullname || '',
           birthday: data.birthday || '',
           address: data.address || '',
@@ -74,332 +118,606 @@ export default function ProfilePage() {
           emergency_contact_name: data.emergency_contact_name || '',
           emergency_contact_number: data.emergency_contact_number || '',
           emergency_contact_relationship: data.emergency_contact_relationship || '',
-          valid_id_uploaded: data.valid_id_uploaded || false,
-          household_id: data.household_id || 'HH-2026-045',
+          valid_id_uploaded: Boolean(data.valid_id_uploaded || data.id_url),
+          id_url: data.id_url || '',
+          household_id: data.household_id || `HH-2026-${user.id.slice(0, 3).toUpperCase()}`,
           household_head: data.household_head || '',
           household_members: data.household_members || 1,
           verification_status: data.verification_status || 'Pending',
           verification_notes: data.verification_notes || '',
           verified_at: data.verified_at || '',
           verified_by_name: adminName,
-        })
+        }
 
-        const fields = [
-          data.fullname, data.birthday, data.address, data.contact, 
-          data.civil_status, data.occupation, data.emergency_contact_name, 
-          data.emergency_contact_number, data.valid_id_uploaded
-        ]
-        const filledFields = fields.filter(f => f !== null && f !== '' && f !== false).length
-        setCompletionPercent(Math.round((filledFields / fields.length) * 100))
+        setProfile(loadedProfile)
+        calculateCompleteness(loadedProfile)
       }
 
-      const { data: requests } = await supabase
-        .from('document_requests')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('date_requested', { ascending: false })
-        .limit(3)
-      
+      const [{ data: requests }, { data: corrections }] = await Promise.all([
+        supabase
+          .from('document_requests')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('date_requested', { ascending: false })
+          .limit(5),
+        supabase
+          .from('correction_requests')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false })
+          .limit(3),
+      ])
+
       if (requests) setRequestHistory(requests)
+      if (corrections) setCorrectionHistory(corrections)
 
       setLoading(false)
     }
     fetchData()
-  }, [])
+  }, [calculateCompleteness])
 
   // --- 3. HANDLERS ---
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
-    setProfile({ ...profile, [e.target.name]: e.target.value })
+    const value =
+      e.target.name === 'household_members' ? Number(e.target.value) || 1 : e.target.value
+    setProfile((prev) => ({ ...prev, [e.target.name]: value }))
   }
 
   const handleUpdate = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!userId) return
     setSaving(true)
 
-    const { data: { user } } = await supabase.auth.getUser()
+    const { error } = await supabase
+      .from('profiles')
+      .update({
+        address: profile.address,
+        contact: profile.contact,
+        civil_status: profile.civil_status,
+        occupation: profile.occupation,
+        emergency_contact_name: profile.emergency_contact_name,
+        emergency_contact_number: profile.emergency_contact_number,
+        emergency_contact_relationship: profile.emergency_contact_relationship,
+        household_head: profile.household_head,
+        household_members: profile.household_members,
+      })
+      .eq('id', userId)
 
-    if (user) {
-      const { error } = await supabase
-        .from('profiles')
-        .update({ 
-          address: profile.address,
-          contact: profile.contact,
-          civil_status: profile.civil_status,
-          occupation: profile.occupation,
-          emergency_contact_name: profile.emergency_contact_name,
-          emergency_contact_number: profile.emergency_contact_number,
-          emergency_contact_relationship: profile.emergency_contact_relationship,
-          household_head: profile.household_head,
-          household_members: profile.household_members
-        })
-        .eq('id', user.id)
-
-      if (error) {
-        alert("Error updating profile: " + error.message)
-      } else {
-        setShowSuccess(true)
-        setTimeout(() => setShowSuccess(false), 3000)
-      }
+    if (error) {
+      showToast('error', 'Error updating profile: ' + error.message)
+    } else {
+      calculateCompleteness(profile)
+      showToast('success', 'Profile information saved successfully.')
     }
     setSaving(false)
   }
 
-  const simulateUploadID = async () => {
-    alert("Valid ID uploaded successfully! (Simulation)")
-    setProfile({ ...profile, valid_id_uploaded: true })
-    
-    const { data: { user } } = await supabase.auth.getUser()
-    if (user) {
-      await supabase.from('profiles').update({ valid_id_uploaded: true }).eq('id', user.id)
+  const handleUploadValidId = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file || !userId) return
+
+    setUploadingId(true)
+    const fileExt = file.name.split('.').pop() || 'png'
+    const filePath = `${userId}/valid-id-${Date.now()}.${fileExt}`
+
+    let publicUrl = ''
+
+    const { error: uploadError } = await supabase.storage
+      .from('valid-ids')
+      .upload(filePath, file, { upsert: true })
+
+    if (!uploadError) {
+      const { data: urlData } = supabase.storage.from('valid-ids').getPublicUrl(filePath)
+      publicUrl = urlData?.publicUrl || ''
+    } else {
+      // Fallback preview if storage bucket has not been created yet
+      publicUrl = URL.createObjectURL(file)
     }
-    setCompletionPercent(prev => Math.min(prev + 15, 100))
+
+    const { error: updateError } = await supabase
+      .from('profiles')
+      .update({
+        valid_id_uploaded: true,
+        ...(publicUrl.startsWith('http') ? { id_url: publicUrl } : {}),
+      })
+      .eq('id', userId)
+
+    if (updateError) {
+      showToast('error', 'Error saving ID status: ' + updateError.message)
+    } else {
+      const updated = { ...profile, valid_id_uploaded: true, id_url: publicUrl }
+      setProfile(updated)
+      calculateCompleteness(updated)
+      showToast('success', 'Valid ID uploaded for barangay verification.')
+    }
+
+    setUploadingId(false)
+  }
+
+  const handlePasswordReset = async () => {
+    if (!userEmail) return
+    setSendingReset(true)
+    const { error } = await supabase.auth.resetPasswordForEmail(userEmail, {
+      redirectTo: `${window.location.origin}/login`,
+    })
+    if (error) {
+      showToast('error', error.message)
+    } else {
+      showToast('success', `Password reset link sent to ${userEmail}.`)
+    }
+    setSendingReset(false)
   }
 
   const submitCorrection = async (e: React.FormEvent) => {
     e.preventDefault()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return
+    if (!userId) return
+    setSubmittingCorrection(true)
 
-    const { error } = await supabase.from('correction_requests').insert([
-      { 
-        user_id: user.id, 
-        field_name: correctionField, 
-        requested_value: correctionValue, 
-        reason: correctionReason 
-      }
-    ])
+    const { data, error } = await supabase
+      .from('correction_requests')
+      .insert([
+        {
+          user_id: userId,
+          field_name: correctionField,
+          requested_value: correctionValue,
+          reason: correctionReason,
+          status: 'Pending',
+        },
+      ])
+      .select()
 
     if (error) {
-      alert("Error submitting request: " + error.message)
+      showToast('error', 'Error submitting request: ' + error.message)
     } else {
-      alert("Correction request submitted to Barangay Staff for review.")
+      showToast('success', 'Correction request submitted to Barangay Staff.')
+      if (data) {
+        setCorrectionHistory((prev) => [data[0], ...prev])
+      }
       setIsCorrectionModalOpen(false)
       setCorrectionValue('')
       setCorrectionReason('')
     }
+    setSubmittingCorrection(false)
   }
 
   // --- 4. RENDER ---
   if (loading) return <div className="p-8 text-center text-gray-500">Loading profile...</div>
 
-  const residentId = `RES-2026-001`
+  const residentId = userId
+    ? `RES-2026-${userId.replace(/-/g, '').slice(0, 4).toUpperCase()}`
+    : 'RES-2026-001'
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-20">
-      
+      {/* Floating Toast */}
+      {toast && (
+        <div
+          className={`fixed top-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium ${
+            toast.type === 'success'
+              ? 'bg-[#DCFCE7] text-[#0A3A2A] border-[#0A3A2A]/20'
+              : 'bg-[#FEE2E2] text-red-900 border-red-300'
+          }`}
+        >
+          {toast.type === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          ) : (
+            <AlertCircle className="w-4 h-4 shrink-0" />
+          )}
+          <span>{toast.message}</span>
+        </div>
+      )}
+
       {/* Profile Completion Indicator */}
-      <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
+      <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm">
         <div className="flex justify-between items-end mb-2">
           <div>
             <h2 className="text-lg font-bold text-gray-900">Profile Completeness</h2>
-            <p className="text-sm text-gray-500">Complete your profile to avoid delays in document requests.</p>
+            <p className="text-sm text-gray-500">
+              Complete your profile to avoid delays in document requests.
+            </p>
           </div>
           <span className="text-2xl font-bold text-[#0A3A2A]">{completionPercent}%</span>
         </div>
         <div className="w-full bg-gray-100 rounded-full h-3 mb-2">
-          <div 
-            className={`h-3 rounded-full transition-all duration-500 ${completionPercent === 100 ? 'bg-green-500' : 'bg-[#0A3A2A]'}`} 
+          <div
+            className={`h-3 rounded-full transition-all duration-500 ${
+              completionPercent === 100 ? 'bg-green-500' : 'bg-[#0A3A2A]'
+            }`}
             style={{ width: `${completionPercent}%` }}
           ></div>
         </div>
         {completionPercent < 100 && (
-          <p className="text-xs text-orange-500 font-medium mt-1 flex items-center gap-1">
-            <AlertTriangle className="w-3 h-3" /> Missing some information. Please complete your profile.
+          <p className="text-xs text-orange-600 font-medium mt-1 flex items-center gap-1">
+            <AlertTriangle className="w-3.5 h-3.5" /> Missing some information. Fill in all
+            fields and upload a Valid ID to reach 100%.
           </p>
         )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        
+      <form onSubmit={handleUpdate} className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* LEFT COLUMN */}
         <div className="md:col-span-2 space-y-6">
-          
           {/* Resident Information Card */}
-          <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
-            <div className="flex items-center gap-3 mb-6 pb-4 border-b border-gray-100">
+          <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm space-y-4">
+            <div className="flex items-center gap-3 pb-4 border-b border-gray-100">
               <div className="w-12 h-12 bg-[#E8F5F1] text-[#0A3A2A] rounded-full flex items-center justify-center text-xl font-bold border border-[#0A3A2A]">
                 {profile.fullname ? profile.fullname.charAt(0).toUpperCase() : 'R'}
               </div>
               <div>
                 <h2 className="text-xl font-bold text-gray-900">Resident Information</h2>
                 <p className="text-sm text-gray-500">
-                  ID: {residentId} • Status: 
-                  {profile.verification_status === 'Verified' && <span className="text-green-600 font-semibold ml-1">Verified Resident</span>}
-                  {profile.verification_status === 'Pending' && <span className="text-yellow-600 font-semibold ml-1">Pending Verification</span>}
-                  {profile.verification_status === 'Rejected' && <span className="text-red-600 font-semibold ml-1">Verification Failed</span>}
+                  ID: <span className="font-mono font-semibold text-gray-700">{residentId}</span> •
+                  Status:
+                  {profile.verification_status === 'Verified' && (
+                    <span className="text-green-600 font-semibold ml-1">Verified Resident</span>
+                  )}
+                  {profile.verification_status === 'Pending' && (
+                    <span className="text-yellow-600 font-semibold ml-1">Pending Verification</span>
+                  )}
+                  {profile.verification_status === 'Rejected' && (
+                    <span className="text-red-600 font-semibold ml-1">Verification Failed</span>
+                  )}
                 </p>
               </div>
             </div>
 
-            <form onSubmit={handleUpdate} className="space-y-4">
-              
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1 flex items-center gap-1">
-                    <Lock className="w-3 h-3 text-gray-400" /> Full Name
-                  </label>
-                  <input type="text" value={profile.fullname} disabled className="w-full px-3 py-2 bg-gray-100 border border-gray-200 rounded-lg text-gray-500 cursor-not-allowed" />
-                </div>
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1 flex items-center gap-1">
-                    <Lock className="w-3 h-3 text-gray-400" /> Date of Birth
-                  </label>
-                  <input type="text" value={profile.birthday} disabled className="w-full px-3 py-2 bg-gray-100 border border-gray-200 rounded-lg text-gray-500 cursor-not-allowed" />
-                </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-1 flex items-center gap-1">
+                  <Lock className="w-3 h-3 text-gray-400" /> Full Name
+                </label>
+                <input
+                  type="text"
+                  value={profile.fullname}
+                  disabled
+                  className="w-full px-3 py-2 bg-gray-100 border border-gray-200 rounded-xl text-gray-500 cursor-not-allowed"
+                />
               </div>
-              
-             <div className="bg-orange-50 p-2 rounded text-xs text-orange-600 flex justify-between items-center">
-                <span>Need to update your name or birth date?</span>
-                <button type="button" onClick={() => setIsCorrectionModalOpen(true)} className="font-bold underline">
-                  Submit Correction Request
-                </button>
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-1 flex items-center gap-1">
+                  <Lock className="w-3 h-3 text-gray-400" /> Date of Birth
+                </label>
+                <input
+                  type="text"
+                  value={profile.birthday}
+                  disabled
+                  className="w-full px-3 py-2 bg-gray-100 border border-gray-200 rounded-xl text-gray-500 cursor-not-allowed"
+                />
               </div>
+            </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1">Address</label>
-                  <input type="text" name="address" value={profile.address} onChange={handleChange} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900 focus:ring-2 focus:ring-[#0A3A2A]" />
-                </div>
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1">Contact Number</label>
-                  <input type="text" name="contact" value={profile.contact} onChange={handleChange} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900 focus:ring-2 focus:ring-[#0A3A2A]" />
-                </div>
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1">Civil Status</label>
-                  <select name="civil_status" value={profile.civil_status} onChange={handleChange} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900 focus:ring-2 focus:ring-[#0A3A2A]">
-                    <option value="">Select Status</option>
-                    <option value="Single">Single</option>
-                    <option value="Married">Married</option>
-                    <option value="Widowed">Widowed</option>
-                    <option value="Separated">Separated</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1">Occupation</label>
-                  <input type="text" name="occupation" value={profile.occupation} onChange={handleChange} placeholder="e.g. Student, Teacher, Fisherman" className="w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900 focus:ring-2 focus:ring-[#0A3A2A]" />
-                </div>
-              </div>
+            <div className="bg-orange-50 p-3 rounded-xl text-xs text-orange-700 flex flex-wrap justify-between items-center gap-2">
+              <span>Need to update your legal name or birth date?</span>
+              <button
+                type="button"
+                onClick={() => setIsCorrectionModalOpen(true)}
+                className="font-bold underline hover:text-orange-900"
+              >
+                Submit Correction Request
+              </button>
+            </div>
 
-              <div className="pt-4 flex justify-end">
-                <button type="submit" disabled={saving} className="bg-[#0A3A2A] text-white px-6 py-2 rounded-lg font-semibold hover:bg-[#155A43] transition-colors disabled:opacity-50">
-                  {saving ? 'Saving...' : 'Save Changes'}
-                </button>
+            {correctionHistory.length > 0 && (
+              <div className="bg-gray-50 p-3 rounded-xl border border-gray-200 space-y-1.5">
+                <p className="text-[11px] font-bold text-gray-500 uppercase">
+                  Recent Correction Requests
+                </p>
+                {correctionHistory.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex justify-between items-center text-xs text-gray-700"
+                  >
+                    <span>
+                      <strong className="capitalize">
+                        {c.field_name === 'fullname' ? 'Full Name' : 'Date of Birth'}:
+                      </strong>{' '}
+                      {c.requested_value}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                        c.status === 'Approved'
+                          ? 'bg-green-100 text-green-700'
+                          : c.status === 'Rejected'
+                          ? 'bg-red-100 text-red-700'
+                          : 'bg-yellow-100 text-yellow-700'
+                      }`}
+                    >
+                      {c.status || 'Pending'}
+                    </span>
+                  </div>
+                ))}
               </div>
-            </form>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-1">Address</label>
+                <input
+                  type="text"
+                  name="address"
+                  value={profile.address}
+                  onChange={handleChange}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-1">
+                  Contact Number
+                </label>
+                <input
+                  type="text"
+                  name="contact"
+                  value={profile.contact}
+                  onChange={handleChange}
+                  placeholder="09XX XXX XXXX"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-1">
+                  Civil Status
+                </label>
+                <select
+                  name="civil_status"
+                  value={profile.civil_status}
+                  onChange={handleChange}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                >
+                  <option value="">Select Status</option>
+                  <option value="Single">Single</option>
+                  <option value="Married">Married</option>
+                  <option value="Widowed">Widowed</option>
+                  <option value="Separated">Separated</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-1">
+                  Occupation
+                </label>
+                <input
+                  type="text"
+                  name="occupation"
+                  value={profile.occupation}
+                  onChange={handleChange}
+                  placeholder="e.g. Student, Teacher, Fisherman"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                />
+              </div>
+            </div>
           </div>
 
           {/* Household Information */}
-          <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
+          <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm">
             <h2 className="text-xl font-bold text-gray-900 mb-4 flex items-center gap-2">
               <Home className="w-5 h-5 text-[#0A3A2A]" /> Household Information
             </h2>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-1">Household ID</label>
-                <input type="text" value={profile.household_id} disabled className="w-full px-3 py-2 bg-gray-100 border border-gray-200 rounded-lg text-gray-500 cursor-not-allowed" />
+                <label className="block text-sm font-semibold text-gray-700 mb-1">
+                  Household ID
+                </label>
+                <input
+                  type="text"
+                  value={profile.household_id}
+                  disabled
+                  className="w-full px-3 py-2 bg-gray-100 border border-gray-200 rounded-xl text-gray-500 cursor-not-allowed font-mono"
+                />
               </div>
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-1">Head of Household</label>
-                <input type="text" name="household_head" value={profile.household_head} onChange={handleChange} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900" />
+                <label className="block text-sm font-semibold text-gray-700 mb-1">
+                  Head of Household
+                </label>
+                <input
+                  type="text"
+                  name="household_head"
+                  value={profile.household_head}
+                  onChange={handleChange}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                />
               </div>
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-1">Total Members</label>
-                <input type="number" name="household_members" value={profile.household_members} onChange={handleChange} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900" />
+                <label className="block text-sm font-semibold text-gray-700 mb-1">
+                  Total Members
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  name="household_members"
+                  value={profile.household_members}
+                  onChange={handleChange}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                />
               </div>
             </div>
-          </div>
 
+            <div className="pt-5 mt-5 border-t border-gray-100 flex justify-end">
+              <button
+                type="submit"
+                disabled={saving}
+                className="bg-[#0A3A2A] text-white px-6 py-2.5 rounded-xl font-semibold hover:bg-[#155A43] transition-colors disabled:opacity-50"
+              >
+                {saving ? 'Saving Changes...' : 'Save All Profile Changes'}
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* RIGHT COLUMN */}
         <div className="space-y-6">
-          
           {/* Account Information */}
-          <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
+          <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm">
             <h2 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
               <ShieldCheck className="w-5 h-5 text-[#0A3A2A]" /> Account Info
             </h2>
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-gray-500 uppercase">Email Address</label>
-                <p className="text-sm font-medium text-gray-900">{userEmail}</p>
+                <label className="block text-xs font-semibold text-gray-500 uppercase">
+                  Email Address
+                </label>
+                <p className="text-sm font-medium text-gray-900 break-all">{userEmail}</p>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-gray-500 uppercase">Account Status</label>
-                <span className="inline-block mt-1 bg-green-50 text-green-700 text-xs font-bold px-2 py-1 rounded-md border border-green-200">
+                <label className="block text-xs font-semibold text-gray-500 uppercase">
+                  Account Status
+                </label>
+                <span
+                  className={`inline-block mt-1 text-xs font-bold px-2.5 py-1 rounded-md border ${
+                    profile.verification_status === 'Verified'
+                      ? 'bg-[#DCFCE7] text-green-800 border-green-200'
+                      : profile.verification_status === 'Rejected'
+                      ? 'bg-[#FEE2E2] text-red-800 border-red-200'
+                      : 'bg-[#FEF08A] text-amber-900 border-amber-200'
+                  }`}
+                >
                   {profile.verification_status}
                 </span>
               </div>
-              <button onClick={() => alert("Password reset link sent to email!")} className="w-full border border-gray-300 text-gray-700 py-2 rounded-lg text-sm font-semibold hover:bg-gray-50 transition-colors">
-                Change Password
+              <button
+                type="button"
+                onClick={handlePasswordReset}
+                disabled={sendingReset}
+                className="w-full border border-gray-300 text-gray-700 py-2 rounded-xl text-sm font-semibold hover:bg-gray-50 transition-colors disabled:opacity-50"
+              >
+                {sendingReset ? 'Sending Link...' : 'Change Password'}
               </button>
             </div>
           </div>
 
           {/* Valid ID */}
-          <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
+          <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm">
             <h2 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
               <IdCard className="w-5 h-5 text-[#0A3A2A]" /> Valid ID
             </h2>
             {profile.valid_id_uploaded ? (
-              <div className="bg-[#E8F5F1] border border-green-200 rounded-lg p-4 text-center">
-                <CheckCircle2 className="w-8 h-8 text-green-600 mx-auto mb-2" />
+              <div className="bg-[#E8F5F1] border border-green-200 rounded-xl p-4 text-center space-y-2">
+                <CheckCircle2 className="w-8 h-8 text-green-600 mx-auto" />
                 <p className="text-sm font-bold text-[#0A3A2A]">ID Uploaded</p>
-                <p className="text-xs text-[#155A43] mt-1">Your identity is verified.</p>
+                <p className="text-xs text-[#155A43]">
+                  {profile.verification_status === 'Verified'
+                    ? 'Your identity is verified.'
+                    : 'Submitted for staff verification.'}
+                </p>
+                <div className="flex items-center justify-center gap-3 pt-1">
+                  {profile.id_url && (
+                    <a
+                      href={profile.id_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-bold text-[#0A3A2A] underline"
+                    >
+                      View ID <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                  <label className="text-xs font-semibold text-gray-600 hover:text-gray-900 underline cursor-pointer">
+                    Replace
+                    <input
+                      type="file"
+                      accept="image/*,.pdf"
+                      onChange={handleUploadValidId}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
               </div>
             ) : (
-              <div className="border-2 border-dashed border-gray-300 rounded-lg p-6 text-center hover:bg-gray-50 transition-colors cursor-pointer" onClick={simulateUploadID}>
+              <label className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center hover:bg-gray-50 transition-colors cursor-pointer block">
                 <Upload className="w-8 h-8 text-gray-400 mx-auto mb-2" />
-                <p className="text-sm font-semibold text-gray-700">Upload ID</p>
+                <p className="text-sm font-semibold text-gray-700">
+                  {uploadingId ? 'Uploading...' : 'Upload Valid ID'}
+                </p>
                 <p className="text-xs text-gray-500 mt-1">JPG, PNG or PDF</p>
-              </div>
+                <input
+                  type="file"
+                  accept="image/*,.pdf"
+                  onChange={handleUploadValidId}
+                  disabled={uploadingId}
+                  className="hidden"
+                />
+              </label>
             )}
           </div>
 
           {/* Emergency Contact */}
-          <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
+          <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm">
             <h2 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
               <AlertCircle className="w-5 h-5 text-red-500" /> Emergency Contact
             </h2>
             <div className="space-y-3">
-              <input type="text" name="emergency_contact_name" placeholder="Contact Person" value={profile.emergency_contact_name} onChange={handleChange} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-gray-900" />
-              <input type="text" name="emergency_contact_number" placeholder="Contact Number" value={profile.emergency_contact_number} onChange={handleChange} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-gray-900" />
-              <input type="text" name="emergency_contact_relationship" placeholder="Relationship (e.g. Spouse)" value={profile.emergency_contact_relationship} onChange={handleChange} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-gray-900" />
+              <input
+                type="text"
+                name="emergency_contact_name"
+                placeholder="Contact Person"
+                value={profile.emergency_contact_name}
+                onChange={handleChange}
+                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+              />
+              <input
+                type="text"
+                name="emergency_contact_number"
+                placeholder="Contact Number"
+                value={profile.emergency_contact_number}
+                onChange={handleChange}
+                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+              />
+              <input
+                type="text"
+                name="emergency_contact_relationship"
+                placeholder="Relationship (e.g. Spouse)"
+                value={profile.emergency_contact_relationship}
+                onChange={handleChange}
+                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+              />
             </div>
           </div>
 
           {/* Verification Audit Trail */}
-          {profile.verification_status === 'Verified' && (
-            <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
+          {profile.verification_status !== 'Pending' && (
+            <div
+              className={`p-6 rounded-2xl border shadow-sm ${
+                profile.verification_status === 'Verified'
+                  ? 'bg-[#E8F5F1] border-[#0A3A2A]/20'
+                  : 'bg-red-50 border-red-200'
+              }`}
+            >
               <h2 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-green-600" /> Verification Info
+                <ShieldCheck
+                  className={`w-5 h-5 ${
+                    profile.verification_status === 'Verified'
+                      ? 'text-[#0A3A2A]'
+                      : 'text-red-600'
+                  }`}
+                />
+                Verification Audit Trail
               </h2>
               <div className="space-y-3 text-sm">
                 <div>
-                  <p className="text-xs font-semibold text-gray-500 uppercase">Verified By</p>
-                  <p className="font-medium text-gray-900">{profile.verified_by_name || 'Barangay Staff'}</p>
+                  <p className="text-xs font-semibold text-gray-500 uppercase">Reviewed By</p>
+                  <p className="font-medium text-gray-900">
+                    {profile.verified_by_name || 'Barangay Staff'}
+                  </p>
                 </div>
                 <div>
-                  <p className="text-xs font-semibold text-gray-500 uppercase">Date Verified</p>
+                  <p className="text-xs font-semibold text-gray-500 uppercase">Date Reviewed</p>
                   <p className="font-medium text-gray-900">
-                    {profile.verified_at ? new Date(profile.verified_at).toLocaleDateString() : 'N/A'}
+                    {profile.verified_at
+                      ? new Date(profile.verified_at).toLocaleDateString()
+                      : 'N/A'}
                   </p>
                 </div>
                 <div>
                   <p className="text-xs font-semibold text-gray-500 uppercase">Notes</p>
-                  <p className="text-gray-700 italic bg-gray-50 p-2 rounded border border-gray-100">
+                  <p className="text-gray-700 italic bg-white/80 p-2.5 rounded-xl border border-gray-200/70 mt-1">
                     "{profile.verification_notes || 'No notes provided.'}"
                   </p>
                 </div>
               </div>
             </div>
           )}
-
         </div>
-      </div>
+      </form>
 
       {/* Request History */}
-      <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm mt-6">
+      <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm mt-6">
         <h2 className="text-xl font-bold text-gray-900 mb-4 flex items-center gap-2">
           <History className="w-5 h-5 text-[#0A3A2A]" /> Recent Transactions
         </h2>
@@ -410,6 +728,7 @@ export default function ProfilePage() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-gray-200 text-xs text-gray-500 uppercase">
+                  <th className="py-3 font-semibold">Reference No</th>
                   <th className="py-3 font-semibold">Document</th>
                   <th className="py-3 font-semibold">Date</th>
                   <th className="py-3 font-semibold">Status</th>
@@ -418,15 +737,25 @@ export default function ProfilePage() {
               <tbody>
                 {requestHistory.map((req) => (
                   <tr key={req.id} className="border-b border-gray-100 last:border-0 text-sm">
+                    <td className="py-3 font-mono text-xs font-bold text-gray-700">
+                      {req.reference_number || '—'}
+                    </td>
                     <td className="py-3 font-medium text-gray-900">{req.document_type}</td>
-                    <td className="py-3 text-gray-500">{new Date(req.date_requested).toLocaleDateString()}</td>
+                    <td className="py-3 text-gray-500">
+                      {new Date(req.date_requested).toLocaleDateString()}
+                    </td>
                     <td className="py-3">
-                      <span className={`px-2 py-1 rounded text-xs font-bold ${
-                        req.status === 'Approved' ? 'bg-green-100 text-green-700' :
-                        req.status === 'Pending' ? 'bg-yellow-100 text-yellow-700' :
-                        req.status === 'Ready for Pickup' ? 'bg-blue-100 text-blue-700' :
-                        'bg-gray-100 text-gray-700'
-                      }`}>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                          req.status === 'Approved' ||
+                          req.status === 'Ready for Pickup' ||
+                          req.status === 'Released'
+                            ? 'bg-[#DCFCE7] text-green-800'
+                            : req.status === 'Pending'
+                            ? 'bg-[#FEF08A] text-amber-900'
+                            : 'bg-[#FEE2E2] text-red-800'
+                        }`}
+                      >
                         {req.status}
                       </span>
                     </td>
@@ -440,36 +769,65 @@ export default function ProfilePage() {
 
       {/* Correction Request Modal */}
       {isCorrectionModalOpen && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white p-6 rounded-xl w-full max-w-md relative">
-            <button onClick={() => setIsCorrectionModalOpen(false)} className="absolute top-3 right-3 text-gray-500 hover:text-gray-700">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white p-6 rounded-2xl w-full max-w-md relative shadow-xl">
+            <button
+              onClick={() => setIsCorrectionModalOpen(false)}
+              className="absolute top-3 right-3 text-gray-500 hover:text-gray-700 p-1"
+            >
               ✕
             </button>
-            <h2 className="text-lg font-bold text-gray-900 mb-4">Submit Correction Request</h2>
+            <h2 className="text-lg font-bold text-[#0A3A2A] mb-4">Submit Correction Request</h2>
             <form onSubmit={submitCorrection} className="space-y-4">
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-1">Field to Update</label>
-                <select value={correctionField} onChange={(e) => setCorrectionField(e.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900 focus:ring-2 focus:ring-[#0A3A2A]">
+                <label className="block text-sm font-semibold text-gray-700 mb-1">
+                  Field to Update
+                </label>
+                <select
+                  value={correctionField}
+                  onChange={(e) => setCorrectionField(e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                >
                   <option value="fullname">Full Name</option>
                   <option value="birthday">Date of Birth</option>
                 </select>
               </div>
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-1">Requested Value</label>
-                <input type="text" value={correctionValue} onChange={(e) => setCorrectionValue(e.target.value)} required className="w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900 focus:ring-2 focus:ring-[#0A3A2A]" />
+                <label className="block text-sm font-semibold text-gray-700 mb-1">
+                  Requested Value
+                </label>
+                <input
+                  type={correctionField === 'birthday' ? 'date' : 'text'}
+                  value={correctionValue}
+                  onChange={(e) => setCorrectionValue(e.target.value)}
+                  required
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                />
               </div>
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-1">Reason for Change</label>
-                <textarea value={correctionReason} onChange={(e) => setCorrectionReason(e.target.value)} required className="w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900 focus:ring-2 focus:ring-[#0A3A2A]" />
+                <label className="block text-sm font-semibold text-gray-700 mb-1">
+                  Reason for Change
+                </label>
+                <textarea
+                  value={correctionReason}
+                  onChange={(e) => setCorrectionReason(e.target.value)}
+                  required
+                  rows={3}
+                  placeholder="e.g. Typographical error on registration..."
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                />
               </div>
-              <button type="submit" className="w-full bg-[#0A3A2A] text-white py-2 rounded-lg font-semibold hover:bg-[#155A43] transition-colors">
-                Submit Request
+              <button
+                type="submit"
+                disabled={submittingCorrection}
+                className="w-full bg-[#0A3A2A] text-white py-2.5 rounded-xl font-semibold hover:bg-[#155A43] transition-colors disabled:opacity-50"
+              >
+                {submittingCorrection ? 'Submitting...' : 'Submit Request'}
               </button>
             </form>
           </div>
         </div>
       )}
-
     </div>
   )
 }

@@ -130,6 +130,16 @@ export default function ProcessingPage() {
     doc.setFont('helvetica', 'normal')
     doc.text('Authorized Signatory', 140, 182)
 
+    // Verification URL footer (links to /verify/[ref])
+    const verifyUrl =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}/verify/${refNo}`
+        : `https://barangaylink.vercel.app/verify/${refNo}`
+    doc.setFontSize(9)
+    doc.setTextColor(80, 80, 80)
+    doc.text(`Verify authenticity online: ${verifyUrl}`, 20, 265)
+    doc.setTextColor(0, 0, 0)
+
     doc.save(`${refNo}.pdf`)
   }
 
