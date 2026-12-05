@@ -1,341 +1,299 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { 
-  ShieldCheck, Mail, CheckCircle2, XCircle, User,
-  MapPin, Phone, Building2, Clock, Edit2, Upload, PenTool,
-  Bell, MessageSquare, Siren, Save, X
-} from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import AdminGuard from '@/components/AdminGuard'
+import AvatarUpload from '@/components/AvatarUpload'
+import {
+  ShieldCheck,
+  CheckCircle2,
+  AlertCircle,
+  Mail,
+  User,
+  Phone,
+  MapPin,
+  Lock,
+} from 'lucide-react'
+
+const ROLE_LABELS: Record<string, string> = {
+  super_admin: 'Barangay Captain',
+  captain: 'Barangay Captain',
+  treasurer: 'Barangay Treasurer',
+  secretary: 'Barangay Secretary',
+  staff: 'Barangay Staff',
+  admin: 'Barangay Administrator',
+}
 
 export default function AdminProfilePage() {
   const [loading, setLoading] = useState(true)
-  const [userEmail, setUserEmail] = useState('')
-  const [userRole, setUserRole] = useState('resident')
-  const [lastLogin, setLastLogin] = useState('')
-  
-  const [profile, setProfile] = useState({
-    fullname: '',
-    position: '',
-    barangay: '',
-    contact: '',
-    signature_url: '',
-    auto_sign_enabled: false,
-  })
-
-  const [isEditing, setIsEditing] = useState(false)
-  const [editForm, setEditForm] = useState(profile)
   const [saving, setSaving] = useState(false)
+  const [sendingReset, setSendingReset] = useState(false)
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
 
-  const [notifications, setNotifications] = useState({
-    email: true,
-    sms: false,
-    system: true,
-    chat: true,
+  const [userId, setUserId] = useState<string | null>(null)
+  const [email, setEmail] = useState('')
+  const [role, setRole] = useState('staff')
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null)
+
+  const [formData, setFormData] = useState({
+    fullname: '',
+    contact: '',
+    address: '',
+    position_title: '',
   })
+
+  const showToast = (type: 'success' | 'error', message: string) => {
+    setToast({ type, message })
+    setTimeout(() => setToast(null), 3500)
+  }
 
   useEffect(() => {
-    const fetchData = async () => {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user) return
+    const fetchProfile = async () => {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
 
-      setUserEmail(user.email || '')
-      setLastLogin(new Date(user.last_sign_in_at || user.created_at).toLocaleString('en-US', {
-        dateStyle: 'medium', timeStyle: 'short'
-      }))
-
-      // Determine Role
-      const storedRole = localStorage.getItem('userRole')
-      let role = 'resident'
-      if (user.email === 'mchaeldeleon@gmail.com') role = 'super_admin'
-      else if (storedRole) role = storedRole
-      setUserRole(role)
-
-      // Fetch profile data
-      const { data } = await supabase.from('profiles').select('*').eq('id', user.id).single()
-      if (data) {
-        const loadedProfile = {
-          fullname: data.fullname || '',
-          position: data.position || (role === 'super_admin' ? 'Barangay Captain' : role === 'secretary' ? 'Barangay Secretary' : 'Barangay Staff'),
-          barangay: data.barangay || 'Lamion',
-          contact: data.contact || '',
-          signature_url: data.signature_url || '',
-          auto_sign_enabled: data.auto_sign_enabled || false,
-        }
-        setProfile(loadedProfile)
-        setEditForm(loadedProfile)
+      if (!user) {
+        setLoading(false)
+        return
       }
+
+      setUserId(user.id)
+      setEmail(user.email || '')
+
+      const { data } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', user.id)
+        .maybeSingle()
+
+      const normalizedRole =
+        user.email?.toLowerCase() === 'mchaeldeleon@gmail.com'
+          ? 'super_admin'
+          : (data?.role || 'staff').toLowerCase().trim()
+
+      setRole(normalizedRole)
+      setAvatarUrl(data?.avatar_url || null)
+
+      if (data) {
+        setFormData({
+          fullname: data.fullname || data.full_name || '',
+          contact: data.contact || data.contact_number || '',
+          address: data.address || 'Barangay Lamion, Bongao, Tawi-Tawi',
+          position_title: data.occupation || ROLE_LABELS[normalizedRole] || 'Barangay Official',
+        })
+      }
+
       setLoading(false)
     }
-    fetchData()
+
+    fetchProfile()
   }, [])
 
-  const handleSaveProfile = async () => {
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!userId) return
     setSaving(true)
-    const { data: { user } } = await supabase.auth.getUser()
-    if (user) {
-      const { error } = await supabase
-        .from('profiles')
-        .update({
-          fullname: editForm.fullname,
-          position: editForm.position,
-          barangay: editForm.barangay,
-          contact: editForm.contact,
-          auto_sign_enabled: editForm.auto_sign_enabled,
-        })
-        .eq('id', user.id)
 
-      if (error) {
-        alert("Error saving profile: " + error.message)
-      } else {
-        setProfile(editForm)
-        setIsEditing(false)
-      }
+    const { error } = await supabase
+      .from('profiles')
+      .update({
+        fullname: formData.fullname,
+        contact: formData.contact,
+        address: formData.address,
+        occupation: formData.position_title,
+      })
+      .eq('id', userId)
+
+    if (error) {
+      showToast('error', 'Failed to save profile: ' + error.message)
+    } else {
+      showToast('success', 'Official profile updated successfully.')
     }
+
     setSaving(false)
   }
 
-  const simulateSignatureUpload = async () => {
-    alert("Signature uploaded successfully! (Simulation)")
-    const fakeUrl = 'https://via.placeholder.com/200x80.png?text=Signature'
-    setProfile({ ...profile, signature_url: fakeUrl })
-    setEditForm({ ...editForm, signature_url: fakeUrl })
-    
-    const { data: { user } } = await supabase.auth.getUser()
-    if (user) {
-      await supabase.from('profiles').update({ signature_url: fakeUrl }).eq('id', user.id)
+  const handlePasswordReset = async () => {
+    if (!email) return
+    setSendingReset(true)
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: `${window.location.origin}/staff-login`,
+    })
+    if (error) {
+      showToast('error', error.message)
+    } else {
+      showToast('success', `Password reset link sent to ${email}.`)
     }
+    setSendingReset(false)
   }
-
-  if (loading) return <div className="p-8 text-center text-gray-500">Loading profile...</div>
-
-  const formatRole = (r: string) => {
-    if (r === 'super_admin' || r === 'captain') return 'Barangay Captain'
-    if (r === 'secretary') return 'Barangay Secretary'
-    if (r === 'staff') return 'Barangay Staff'
-    return r
-  }
-
-  const roleColor = userRole === 'super_admin' || userRole === 'captain' ? 'bg-purple-100 text-purple-800 border-purple-200' :
-                    userRole === 'secretary' ? 'bg-blue-100 text-blue-800 border-blue-200' :
-                    'bg-green-100 text-green-800 border-green-200'
 
   return (
     <AdminGuard>
-      <div className="max-w-5xl mx-auto space-y-6 pb-20">
-        <div className="flex justify-between items-end">
-          <div>
-            <h1 className="text-3xl font-bold text-gray-900">Admin Profile</h1>
-            <p className="text-gray-500 mt-1">Manage your identity, security, and system preferences.</p>
-          </div>
-          {!isEditing ? (
-            <button onClick={() => setIsEditing(true)} className="flex items-center gap-2 bg-[#0A3A2A] text-white px-4 py-2 rounded-lg font-semibold hover:bg-[#155A43] transition-colors">
-              <Edit2 className="w-4 h-4" /> Edit Profile
-            </button>
-          ) : (
-            <div className="flex gap-2">
-              <button onClick={() => { setIsEditing(false); setEditForm(profile) }} className="flex items-center gap-2 bg-gray-200 text-gray-700 px-4 py-2 rounded-lg font-semibold hover:bg-gray-300 transition-colors">
-                <X className="w-4 h-4" /> Cancel
-              </button>
-              <button onClick={handleSaveProfile} disabled={saving} className="flex items-center gap-2 bg-[#0A3A2A] text-white px-4 py-2 rounded-lg font-semibold hover:bg-[#155A43] transition-colors disabled:opacity-50">
-                <Save className="w-4 h-4" /> {saving ? 'Saving...' : 'Save Changes'}
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Header Card */}
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-          <div className="h-32 bg-[#0A3A2A]"></div>
-          <div className="px-8 pb-8">
-            <div className="relative flex justify-between items-end -mt-12 mb-6">
-              <div className="h-24 w-24 rounded-full bg-white p-1">
-                <div className="h-full w-full rounded-full bg-gray-100 border border-gray-200 flex items-center justify-center text-3xl font-bold text-[#0A3A2A]">
-                  {userEmail.charAt(0).toUpperCase()}
-                </div>
-              </div>
-              <span className={`px-4 py-1.5 rounded-full text-sm font-bold border ${roleColor}`}>
-                {formatRole(userRole)}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div>
-                <label className="text-xs font-semibold text-gray-500 uppercase flex items-center gap-1"><User className="w-3 h-3" /> Full Name</label>
-                {isEditing ? (
-                  <input type="text" value={editForm.fullname} onChange={e => setEditForm({...editForm, fullname: e.target.value})} className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900" />
-                ) : (
-                  <p className="text-lg font-semibold text-gray-900 mt-1">{profile.fullname || 'Not set'}</p>
-                )}
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-gray-500 uppercase flex items-center gap-1"><Mail className="w-3 h-3" /> Email Address</label>
-                <p className="text-lg font-semibold text-gray-900 mt-1">{userEmail}</p>
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-gray-500 uppercase flex items-center gap-1"><Building2 className="w-3 h-3" /> Position</label>
-                {isEditing ? (
-                  <input type="text" value={editForm.position} onChange={e => setEditForm({...editForm, position: e.target.value})} className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900" />
-                ) : (
-                  <p className="text-lg font-semibold text-gray-900 mt-1">{profile.position || 'Not set'}</p>
-                )}
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-gray-500 uppercase flex items-center gap-1"><MapPin className="w-3 h-3" /> Barangay</label>
-                {isEditing ? (
-                  <input type="text" value={editForm.barangay} onChange={e => setEditForm({...editForm, barangay: e.target.value})} className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900" />
-                ) : (
-                  <p className="text-lg font-semibold text-gray-900 mt-1">{profile.barangay || 'Not set'}</p>
-                )}
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-gray-500 uppercase flex items-center gap-1"><Phone className="w-3 h-3" /> Contact Number</label>
-                {isEditing ? (
-                  <input type="text" value={editForm.contact} onChange={e => setEditForm({...editForm, contact: e.target.value})} className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900" />
-                ) : (
-                  <p className="text-lg font-semibold text-gray-900 mt-1">{profile.contact || 'Not set'}</p>
-                )}
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-gray-500 uppercase flex items-center gap-1"><Clock className="w-3 h-3" /> Last Login</label>
-                <p className="text-lg font-semibold text-gray-900 mt-1">{lastLogin}</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Role Hierarchy */}
-          <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
-            <h2 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2"><ShieldCheck className="w-5 h-5 text-[#0A3A2A]" /> Role Hierarchy</h2>
-            <div className="space-y-3 text-sm">
-              <InfoRow label="Role Level" value={userRole === 'super_admin' || userRole === 'captain' ? 'Super Administrator' : userRole === 'secretary' ? 'Administrator' : 'Standard User'} />
-              <InfoRow label="Department" value={userRole === 'super_admin' || userRole === 'captain' ? 'Executive Office' : userRole === 'secretary' ? 'Records & Administration' : 'Operations'} />
-              <InfoRow label="Authority Level" value={userRole === 'super_admin' || userRole === 'captain' ? 'Full Access' : userRole === 'secretary' ? 'Elevated Access' : 'Restricted Access'} />
-              <InfoRow label="Account Status" value="Active" valueClass="text-green-600 font-bold" />
-            </div>
-          </div>
-
-          {/* Digital Signature */}
-          <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
-            <h2 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2"><PenTool className="w-5 h-5 text-[#0A3A2A]" /> Digital Signature</h2>
-            {profile.signature_url ? (
-              <div className="space-y-3">
-                <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 flex items-center justify-center h-24">
-                  <img src={profile.signature_url} alt="Signature" className="max-h-full max-w-full" />
-                </div>
-                <div className="flex items-center justify-between bg-gray-50 p-3 rounded-lg border border-gray-200">
-                  <span className="text-sm font-medium text-gray-700">Auto-sign Documents</span>
-                  <button 
-                    onClick={() => setProfile({...profile, auto_sign_enabled: !profile.auto_sign_enabled})}
-                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${profile.auto_sign_enabled ? 'bg-[#0A3A2A]' : 'bg-gray-300'}`}
-                  >
-                    <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${profile.auto_sign_enabled ? 'translate-x-6' : 'translate-x-1'}`} />
-                  </button>
-                </div>
-                <button onClick={simulateSignatureUpload} className="w-full text-sm text-[#0A3A2A] font-semibold hover:underline">Replace Signature</button>
-              </div>
+      <div className="max-w-4xl mx-auto space-y-6 pb-16">
+        {/* Toast */}
+        {toast && (
+          <div
+            className={`fixed top-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium ${
+              toast.type === 'success'
+                ? 'bg-[#DCFCE7] text-[#0A3A2A] border-[#0A3A2A]/20'
+                : 'bg-[#FEE2E2] text-red-900 border-red-300'
+            }`}
+          >
+            {toast.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
             ) : (
-              <div onClick={simulateSignatureUpload} className="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center hover:bg-gray-50 transition-colors cursor-pointer">
-                <Upload className="w-8 h-8 text-gray-400 mx-auto mb-2" />
-                <p className="text-sm font-semibold text-gray-700">Upload Signature</p>
-                <p className="text-xs text-gray-500 mt-1">PNG with transparent background recommended</p>
-              </div>
+              <AlertCircle className="w-4 h-4 shrink-0" />
             )}
+            <span>{toast.message}</span>
           </div>
+        )}
 
-          {/* Permission Matrix */}
-          <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm lg:col-span-2">
-            <h2 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2"><ShieldCheck className="w-5 h-5 text-[#0A3A2A]" /> Permission Matrix</h2>
-            <div className="overflow-hidden border border-gray-200 rounded-lg">
-              <table className="w-full text-sm text-left">
-                <thead className="bg-gray-50 text-xs text-gray-500 uppercase">
-                  <tr>
-                    <th className="px-4 py-3 font-semibold">Feature</th>
-                    <th className="px-4 py-3 font-semibold text-center">Access</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  <PermissionRow label="Resident Management" allowed={userRole !== 'staff'} />
-                  <PermissionRow label="Document Processing" allowed={true} />
-                  <PermissionRow label="Document Approval (Sign)" allowed={userRole === 'super_admin' || userRole === 'captain'} />
-                  <PermissionRow label="Verification Approval" allowed={userRole === 'super_admin' || userRole === 'captain'} />
-                  <PermissionRow label="Reports & Analytics" allowed={userRole !== 'staff'} />
-                  <PermissionRow label="User Management" allowed={userRole === 'super_admin' || userRole === 'captain'} />
-                  <PermissionRow label="System Settings" allowed={userRole === 'super_admin' || userRole === 'captain'} />
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Notification Preferences */}
-          <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
-            <h2 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2"><Bell className="w-5 h-5 text-[#0A3A2A]" /> Notification Preferences</h2>
-            <div className="space-y-3">
-              <ToggleRow label="Email Notifications" enabled={notifications.email} toggle={() => setNotifications({...notifications, email: !notifications.email})} />
-              <ToggleRow label="SMS Notifications" enabled={notifications.sms} toggle={() => setNotifications({...notifications, sms: !notifications.sms})} />
-              <ToggleRow label="System Notifications" enabled={notifications.system} toggle={() => setNotifications({...notifications, system: !notifications.system})} />
-              <ToggleRow label="Chat Notifications" enabled={notifications.chat} toggle={() => setNotifications({...notifications, chat: !notifications.chat})} />
-            </div>
-          </div>
-
-          {/* Emergency & Messaging */}
-          <div className="space-y-6">
-            <div className="bg-red-50 p-6 rounded-xl border border-red-200">
-              <h2 className="text-lg font-bold text-red-800 mb-4 flex items-center gap-2"><Siren className="w-5 h-5" /> Emergency Access</h2>
-              <div className="grid grid-cols-2 gap-3">
-                <button className="bg-white border border-red-200 text-red-700 font-semibold py-2 rounded-lg hover:bg-red-100 transition-colors text-sm">Incident Reports</button>
-                <button className="bg-white border border-red-200 text-red-700 font-semibold py-2 rounded-lg hover:bg-red-100 transition-colors text-sm">Disaster Reports</button>
-              </div>
-            </div>
-
-            <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
-              <h2 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2"><MessageSquare className="w-5 h-5 text-[#0A3A2A]" /> Staff Messaging</h2>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-sm text-gray-600">Resident Chats</span>
-                <span className="font-bold text-gray-900">12</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-gray-600">Unread</span>
-                <span className="font-bold text-red-600">3</span>
-              </div>
-            </div>
-          </div>
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Barangay Official Profile</h1>
+          <p className="text-sm text-gray-500">
+            Manage your official account details, profile photo, and security settings.
+          </p>
         </div>
+
+        {loading ? (
+          <div className="p-8 text-center text-gray-500">Loading official profile...</div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {/* Left Column: Avatar & Form */}
+            <form
+              onSubmit={handleSave}
+              className="md:col-span-2 bg-white p-6 rounded-2xl border border-gray-200 shadow-xs space-y-6"
+            >
+              {/* Profile Picture Section */}
+              <div className="pb-5 border-b border-gray-100 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-bold text-gray-900">Profile Picture</h2>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#E8F5F1] text-[#0A3A2A]">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    {ROLE_LABELS[role] || 'Barangay Staff'}
+                  </span>
+                </div>
+
+                {userId && (
+                  <AvatarUpload
+                    userId={userId}
+                    currentAvatarUrl={avatarUrl}
+                    fallbackInitial={(formData.fullname || email || 'B').charAt(0).toUpperCase()}
+                    onUploaded={(newUrl) => setAvatarUrl(newUrl)}
+                  />
+                )}
+              </div>
+
+              {/* Official Details */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">
+                    Full Name
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                    <input
+                      type="text"
+                      value={formData.fullname}
+                      onChange={(e) => setFormData({ ...formData, fullname: e.target.value })}
+                      placeholder="Hon. / Official Full Name"
+                      className="w-full pl-9 pr-3 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">
+                    Official Designation
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.position_title}
+                    onChange={(e) => setFormData({ ...formData, position_title: e.target.value })}
+                    placeholder="e.g. Barangay Captain, Treasurer"
+                    className="w-full px-3 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">
+                    Contact Number
+                  </label>
+                  <div className="relative">
+                    <Phone className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                    <input
+                      type="text"
+                      value={formData.contact}
+                      onChange={(e) => setFormData({ ...formData, contact: e.target.value })}
+                      placeholder="09XX XXX XXXX"
+                      className="w-full pl-9 pr-3 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">
+                    Office / Purok Address
+                  </label>
+                  <div className="relative">
+                    <MapPin className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                    <input
+                      type="text"
+                      value={formData.address}
+                      onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                      className="w-full pl-9 pr-3 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-2 flex justify-end">
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="bg-[#0A3A2A] text-white px-6 py-2.5 rounded-xl text-sm font-bold hover:bg-[#155A43] transition disabled:opacity-50"
+                >
+                  {saving ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+
+            {/* Right Column: Account & Security */}
+            <div className="space-y-6">
+              <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-xs space-y-4">
+                <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-[#0A3A2A]" /> Account Security
+                </h2>
+
+                <div>
+                  <p className="text-[11px] font-bold text-gray-400 uppercase">Official Email</p>
+                  <p className="text-sm font-medium text-gray-900 break-all flex items-center gap-1.5 mt-1">
+                    <Mail className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                    {email}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-[11px] font-bold text-gray-400 uppercase">System Access</p>
+                  <span className="inline-block mt-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-[#DCFCE7] text-green-800">
+                    Authorized Personnel
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handlePasswordReset}
+                  disabled={sendingReset}
+                  className="w-full py-2.5 px-4 border border-gray-300 rounded-xl text-xs font-bold text-gray-700 hover:bg-gray-50 transition disabled:opacity-50"
+                >
+                  {sendingReset ? 'Sending Link...' : 'Send Password Reset Email'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </AdminGuard>
-  )
-}
-
-// --- Small Helper Components ---
-function InfoRow({ label, value, valueClass = 'text-gray-900 font-medium' }: { label: string, value: string, valueClass?: string }) {
-  return (
-    <div className="flex justify-between items-center py-2 border-b border-gray-100 last:border-0">
-      <span className="text-gray-500">{label}</span>
-      <span className={valueClass}>{value}</span>
-    </div>
-  )
-}
-
-function PermissionRow({ label, allowed }: { label: string, allowed: boolean }) {
-  return (
-    <tr className="hover:bg-gray-50">
-      <td className="px-4 py-3 text-gray-700">{label}</td>
-      <td className="px-4 py-3 text-center">
-        {allowed ? <CheckCircle2 className="w-5 h-5 text-green-600 mx-auto" /> : <XCircle className="w-5 h-5 text-gray-300 mx-auto" />}
-      </td>
-    </tr>
-  )
-}
-
-function ToggleRow({ label, enabled, toggle }: { label: string, enabled: boolean, toggle: () => void }) {
-  return (
-    <div className="flex items-center justify-between py-2">
-      <span className="text-sm text-gray-700">{label}</span>
-      <button onClick={toggle} className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${enabled ? 'bg-[#0A3A2A]' : 'bg-gray-300'}`}>
-        <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${enabled ? 'translate-x-6' : 'translate-x-1'}`} />
-      </button>
-    </div>
   )
 }

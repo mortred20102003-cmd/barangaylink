@@ -11,14 +11,16 @@ import {
   AlertTriangle,
   ShieldCheck,
   Home,
-  Clock,
   ExternalLink,
+  WifiOff,
 } from 'lucide-react'
 import { supabase } from '../../../lib/supabase'
+import AvatarUpload from '@/components/AvatarUpload'
 
 export default function ProfilePage() {
-  // --- 1. ALL STATE HOOKS ---
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [isOffline, setIsOffline] = useState(false)
   const [saving, setSaving] = useState(false)
   const [uploadingId, setUploadingId] = useState(false)
   const [sendingReset, setSendingReset] = useState(false)
@@ -78,85 +80,157 @@ export default function ProfilePage() {
     setCompletionPercent(Math.round((filledFields / fields.length) * 100))
   }, [])
 
-  // --- 2. FETCH DATA EFFECT ---
+  useEffect(() => {
+    const handleOnline = () => setIsOffline(false)
+    const handleOffline = () => setIsOffline(true)
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+    }
+  }, [])
+
   useEffect(() => {
     const fetchData = async () => {
+      const offlineNow = typeof navigator !== 'undefined' ? !navigator.onLine : false
+      setIsOffline(offlineNow)
+
+      // Read persisted session first so offline reloads keep the profile accessible
       const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) {
+        data: { session },
+      } = await supabase.auth.getSession()
+
+      let activeUser = session?.user || null
+      if (!activeUser && !offlineNow) {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser()
+        activeUser = user
+      }
+
+      if (!activeUser) {
         setLoading(false)
         return
       }
 
-      setUserId(user.id)
-      setUserEmail(user.email || '')
+      setUserId(activeUser.id)
+      setUserEmail(activeUser.email || '')
 
-      const { data } = await supabase.from('profiles').select('*').eq('id', user.id).single()
-
-      if (data) {
-        let adminName = ''
-        if (data.verified_by) {
-          const { data: adminData } = await supabase
-            .from('profiles')
-            .select('fullname, email')
-            .eq('id', data.verified_by)
-            .single()
-
-          if (adminData) {
-            adminName = adminData.fullname || adminData.email || 'Barangay Staff'
+      // Load cached profile snapshot immediately
+      try {
+        const cachedRaw = localStorage.getItem(`lamion_profile_cache_${activeUser.id}`)
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw)
+          if (cached.profile) {
+            setProfile(cached.profile)
+            calculateCompleteness(cached.profile)
           }
+          if (cached.avatarUrl !== undefined) setAvatarUrl(cached.avatarUrl)
+          if (cached.requestHistory) setRequestHistory(cached.requestHistory)
+          if (cached.correctionHistory) setCorrectionHistory(cached.correctionHistory)
         }
-
-        const loadedProfile = {
-          fullname: data.fullname || '',
-          birthday: data.birthday || '',
-          address: data.address || '',
-          contact: data.contact || '',
-          civil_status: data.civil_status || '',
-          occupation: data.occupation || '',
-          emergency_contact_name: data.emergency_contact_name || '',
-          emergency_contact_number: data.emergency_contact_number || '',
-          emergency_contact_relationship: data.emergency_contact_relationship || '',
-          valid_id_uploaded: Boolean(data.valid_id_uploaded || data.id_url),
-          id_url: data.id_url || '',
-          household_id: data.household_id || `HH-2026-${user.id.slice(0, 3).toUpperCase()}`,
-          household_head: data.household_head || '',
-          household_members: data.household_members || 1,
-          verification_status: data.verification_status || 'Pending',
-          verification_notes: data.verification_notes || '',
-          verified_at: data.verified_at || '',
-          verified_by_name: adminName,
-        }
-
-        setProfile(loadedProfile)
-        calculateCompleteness(loadedProfile)
+      } catch {
+        // Ignore corrupt cache
       }
 
-      const [{ data: requests }, { data: corrections }] = await Promise.all([
-        supabase
-          .from('document_requests')
-          .select('*')
-          .eq('user_id', user.id)
-          .order('date_requested', { ascending: false })
-          .limit(5),
-        supabase
-          .from('correction_requests')
-          .select('*')
-          .eq('user_id', user.id)
-          .order('created_at', { ascending: false })
-          .limit(3),
-      ])
+      if (offlineNow) {
+        setLoading(false)
+        return
+      }
 
-      if (requests) setRequestHistory(requests)
-      if (corrections) setCorrectionHistory(corrections)
+      try {
+        const { data } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', activeUser.id)
+          .single()
+
+        let loadedProfile = profile
+        let currentAvatar: string | null = null
+
+        if (data) {
+          currentAvatar = data.avatar_url || null
+          setAvatarUrl(currentAvatar)
+          if (currentAvatar) {
+            localStorage.setItem(`avatar_${activeUser.id}`, currentAvatar)
+          }
+
+          let adminName = ''
+          if (data.verified_by) {
+            const { data: adminData } = await supabase
+              .from('profiles')
+              .select('fullname, email')
+              .eq('id', data.verified_by)
+              .single()
+
+            if (adminData) {
+              adminName = adminData.fullname || adminData.email || 'Barangay Staff'
+            }
+          }
+
+          loadedProfile = {
+            fullname: data.fullname || data.full_name || '',
+            birthday: data.birthday || '',
+            address: data.address || '',
+            contact: data.contact || '',
+            civil_status: data.civil_status || '',
+            occupation: data.occupation || '',
+            emergency_contact_name: data.emergency_contact_name || '',
+            emergency_contact_number: data.emergency_contact_number || '',
+            emergency_contact_relationship: data.emergency_contact_relationship || '',
+            valid_id_uploaded: Boolean(data.valid_id_uploaded || data.id_url),
+            id_url: data.id_url || '',
+            household_id:
+              data.household_id || `HH-2026-${activeUser.id.slice(0, 3).toUpperCase()}`,
+            household_head: data.household_head || '',
+            household_members: data.household_members || 1,
+            verification_status: data.verification_status || 'Pending',
+            verification_notes: data.verification_notes || '',
+            verified_at: data.verified_at || '',
+            verified_by_name: adminName,
+          }
+
+          setProfile(loadedProfile)
+          calculateCompleteness(loadedProfile)
+        }
+
+        const [{ data: requests }, { data: corrections }] = await Promise.all([
+          supabase
+            .from('document_requests')
+            .select('*')
+            .eq('user_id', activeUser.id)
+            .order('date_requested', { ascending: false })
+            .limit(5),
+          supabase
+            .from('correction_requests')
+            .select('*')
+            .eq('user_id', activeUser.id)
+            .order('created_at', { ascending: false })
+            .limit(3),
+        ])
+
+        if (requests) setRequestHistory(requests)
+        if (corrections) setCorrectionHistory(corrections)
+
+        localStorage.setItem(
+          `lamion_profile_cache_${activeUser.id}`,
+          JSON.stringify({
+            profile: loadedProfile,
+            avatarUrl: currentAvatar,
+            requestHistory: requests || [],
+            correctionHistory: corrections || [],
+          })
+        )
+      } catch {
+        setIsOffline(true)
+      }
 
       setLoading(false)
     }
     fetchData()
   }, [calculateCompleteness])
 
-  // --- 3. HANDLERS ---
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const value =
       e.target.name === 'household_members' ? Number(e.target.value) || 1 : e.target.value
@@ -166,6 +240,10 @@ export default function ProfilePage() {
   const handleUpdate = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!userId) return
+    if (isOffline) {
+      showToast('error', 'You are offline. Reconnect to save profile updates.')
+      return
+    }
     setSaving(true)
 
     const { error } = await supabase
@@ -195,6 +273,10 @@ export default function ProfilePage() {
   const handleUploadValidId = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file || !userId) return
+    if (isOffline) {
+      showToast('error', 'You are offline. Reconnect to upload a Valid ID.')
+      return
+    }
 
     setUploadingId(true)
     const fileExt = file.name.split('.').pop() || 'png'
@@ -210,7 +292,6 @@ export default function ProfilePage() {
       const { data: urlData } = supabase.storage.from('valid-ids').getPublicUrl(filePath)
       publicUrl = urlData?.publicUrl || ''
     } else {
-      // Fallback preview if storage bucket has not been created yet
       publicUrl = URL.createObjectURL(file)
     }
 
@@ -235,7 +316,7 @@ export default function ProfilePage() {
   }
 
   const handlePasswordReset = async () => {
-    if (!userEmail) return
+    if (!userEmail || isOffline) return
     setSendingReset(true)
     const { error } = await supabase.auth.resetPasswordForEmail(userEmail, {
       redirectTo: `${window.location.origin}/login`,
@@ -250,7 +331,7 @@ export default function ProfilePage() {
 
   const submitCorrection = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!userId) return
+    if (!userId || isOffline) return
     setSubmittingCorrection(true)
 
     const { data, error } = await supabase
@@ -280,7 +361,6 @@ export default function ProfilePage() {
     setSubmittingCorrection(false)
   }
 
-  // --- 4. RENDER ---
   if (loading) return <div className="p-8 text-center text-gray-500">Loading profile...</div>
 
   const residentId = userId
@@ -289,6 +369,17 @@ export default function ProfilePage() {
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-20">
+      {/* Offline Banner */}
+      {isOffline && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-4 py-3 flex items-center gap-2.5 text-xs">
+          <WifiOff className="w-4 h-4 text-amber-600 shrink-0" />
+          <span>
+            <strong>Offline Mode:</strong> Viewing cached profile records. Editing or uploading
+            requires an internet connection.
+          </span>
+        </div>
+      )}
+
       {/* Floating Toast */}
       {toast && (
         <div
@@ -339,10 +430,7 @@ export default function ProfilePage() {
         <div className="md:col-span-2 space-y-6">
           {/* Resident Information Card */}
           <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm space-y-4">
-            <div className="flex items-center gap-3 pb-4 border-b border-gray-100">
-              <div className="w-12 h-12 bg-[#E8F5F1] text-[#0A3A2A] rounded-full flex items-center justify-center text-xl font-bold border border-[#0A3A2A]">
-                {profile.fullname ? profile.fullname.charAt(0).toUpperCase() : 'R'}
-              </div>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
               <div>
                 <h2 className="text-xl font-bold text-gray-900">Resident Information</h2>
                 <p className="text-sm text-gray-500">
@@ -360,6 +448,25 @@ export default function ProfilePage() {
                 </p>
               </div>
             </div>
+
+            {/* Profile Picture Upload */}
+            {userId && (
+              <div className="pb-2">
+                <AvatarUpload
+                  userId={userId}
+                  currentAvatarUrl={avatarUrl}
+                  fallbackInitial={(profile.fullname || userEmail || 'R').charAt(0).toUpperCase()}
+                  onUploaded={(newUrl) => {
+                    setAvatarUrl(newUrl)
+                    if (newUrl) {
+                      localStorage.setItem(`avatar_${userId}`, newUrl)
+                    } else {
+                      localStorage.removeItem(`avatar_${userId}`)
+                    }
+                  }}
+                />
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
@@ -390,8 +497,9 @@ export default function ProfilePage() {
               <span>Need to update your legal name or birth date?</span>
               <button
                 type="button"
+                disabled={isOffline}
                 onClick={() => setIsCorrectionModalOpen(true)}
-                className="font-bold underline hover:text-orange-900"
+                className="font-bold underline hover:text-orange-900 disabled:opacity-50"
               >
                 Submit Correction Request
               </button>
@@ -533,7 +641,7 @@ export default function ProfilePage() {
             <div className="pt-5 mt-5 border-t border-gray-100 flex justify-end">
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || isOffline}
                 className="bg-[#0A3A2A] text-white px-6 py-2.5 rounded-xl font-semibold hover:bg-[#155A43] transition-colors disabled:opacity-50"
               >
                 {saving ? 'Saving Changes...' : 'Save All Profile Changes'}
@@ -575,7 +683,7 @@ export default function ProfilePage() {
               <button
                 type="button"
                 onClick={handlePasswordReset}
-                disabled={sendingReset}
+                disabled={sendingReset || isOffline}
                 className="w-full border border-gray-300 text-gray-700 py-2 rounded-xl text-sm font-semibold hover:bg-gray-50 transition-colors disabled:opacity-50"
               >
                 {sendingReset ? 'Sending Link...' : 'Change Password'}
@@ -614,6 +722,7 @@ export default function ProfilePage() {
                       type="file"
                       accept="image/*,.pdf"
                       onChange={handleUploadValidId}
+                      disabled={isOffline}
                       className="hidden"
                     />
                   </label>
@@ -630,7 +739,7 @@ export default function ProfilePage() {
                   type="file"
                   accept="image/*,.pdf"
                   onChange={handleUploadValidId}
-                  disabled={uploadingId}
+                  disabled={uploadingId || isOffline}
                   className="hidden"
                 />
               </label>
@@ -819,7 +928,7 @@ export default function ProfilePage() {
               </div>
               <button
                 type="submit"
-                disabled={submittingCorrection}
+                disabled={submittingCorrection || isOffline}
                 className="w-full bg-[#0A3A2A] text-white py-2.5 rounded-xl font-semibold hover:bg-[#155A43] transition-colors disabled:opacity-50"
               >
                 {submittingCorrection ? 'Submitting...' : 'Submit Request'}

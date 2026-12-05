@@ -1,193 +1,370 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
+import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
-import AdminGuard from '@/components/AdminGuard'
-import { Search, ChevronDown, Shield, User, AlertTriangle } from 'lucide-react'
+import {
+  Shield,
+  Search,
+  UserCheck,
+  AlertTriangle,
+  CheckCircle2,
+  XCircle,
+  Clock,
+  Crown,
+  Wallet,
+  FileText,
+  UserCog,
+  User,
+} from 'lucide-react'
+
+interface SystemUser {
+  id: string
+  email: string
+  full_name?: string
+  role: string
+  verification_status?: string
+  created_at?: string
+}
+
+const ROLE_OPTIONS = [
+  { value: 'resident', label: 'Resident' },
+  { value: 'staff', label: 'Barangay Staff' },
+  { value: 'secretary', label: 'Secretary' },
+  { value: 'treasurer', label: 'Barangay Treasurer' },
+  { value: 'captain', label: 'Barangay Captain' },
+]
+
+function normalizeRole(rawRole?: string, email?: string): string {
+  if (email?.toLowerCase() === 'mchaeldeleon@gmail.com') return 'captain'
+  const r = (rawRole || 'resident').toLowerCase().trim()
+  if (r.includes('captain') || r === 'super_admin' || r === 'admin') return 'captain'
+  if (r.includes('treasurer')) return 'treasurer'
+  if (r.includes('secretary')) return 'secretary'
+  if (r.includes('staff')) return 'staff'
+  return 'resident'
+}
 
 export default function UserRolesPage() {
-  const [users, setUsers] = useState<any[]>([])
+  const [users, setUsers] = useState<SystemUser[]>([])
   const [loading, setLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
+  const [roleFilter, setRoleFilter] = useState<string>('ALL')
   const [updatingId, setUpdatingId] = useState<string | null>(null)
+  const [adminName, setAdminName] = useState('Barangay Captain')
+  const [adminId, setAdminId] = useState<string>('')
+  const [toastMsg, setToastMsg] = useState<string | null>(null)
+
+  const fetchUsers = useCallback(async () => {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+
+    if (user) {
+      setAdminId(user.id)
+      const { data: me } = await supabase
+        .from('profiles')
+        .select('full_name')
+        .eq('id', user.id)
+        .single()
+      if (me?.full_name) setAdminName(me.full_name)
+    }
+
+    const { data, error } = await supabase.from('profiles').select('*')
+
+    if (!error && data) {
+      const mapped: SystemUser[] = data.map((u: any) => ({
+        id: u.id,
+        email: u.email || 'No email',
+        full_name: u.full_name || u.fullname || '',
+        role: normalizeRole(u.role, u.email),
+        verification_status: u.verification_status || 'Pending',
+        created_at: u.created_at,
+      }))
+
+      // Sort: Captain first, then Treasurer, Secretary, Staff, then Residents
+      const order: Record<string, number> = {
+        captain: 1,
+        treasurer: 2,
+        secretary: 3,
+        staff: 4,
+        resident: 5,
+      }
+      mapped.sort((a, b) => (order[a.role] || 9) - (order[b.role] || 9))
+      setUsers(mapped)
+    }
+
+    setLoading(false)
+  }, [])
 
   useEffect(() => {
     fetchUsers()
-  }, [])
+  }, [fetchUsers])
 
-  const fetchUsers = async () => {
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('*')
-      .order('role', { ascending: true })
+  const handleRoleChange = async (targetUser: SystemUser, newRole: string) => {
+    if (updatingId || newRole === targetUser.role) return
 
-    if (!error && data) {
-      setUsers(data)
-    }
-    setLoading(false)
-  }
-
-  const existingSuperAdmin = users.find(u => u.role === 'super_admin')
-
-  const handleRoleChange = async (userId: string, newRole: string) => {
-    const { data: { user } } = await supabase.auth.getUser()
-    const targetUser = users.find(u => u.id === userId)
-
-    // Rule 1: You cannot change your own role
-    if (userId === user?.id) {
-      alert("You cannot change your own role.")
+    const isVerified = (targetUser.verification_status || '').toLowerCase() === 'verified'
+    if (newRole !== 'resident' && !isVerified) {
+      alert('Only Verified residents can be promoted to Staff, Secretary, Treasurer, or Captain.')
       return
     }
 
-    // Rule 2: There can only be ONE Super Admin
-    if (newRole === 'super_admin' && existingSuperAdmin) {
-      alert("Access Denied: There is already an active Barangay Captain in the system.")
+    if (targetUser.email.toLowerCase() === 'mchaeldeleon@gmail.com' && newRole !== 'captain') {
+      alert('The primary Barangay Captain account cannot be demoted.')
       return
     }
 
-    // Rule 3: Only VERIFIED residents can be promoted to staff/secretary/captain
-    const isBeingPromoted = ['staff', 'secretary', 'super_admin'].includes(newRole)
-    if (isBeingPromoted && targetUser?.verification_status !== 'Verified') {
-      alert(`Access Denied: This user is currently "${targetUser?.verification_status || 'Pending'}". Only Verified residents can be promoted to Barangay Staff.`)
-      return
-    }
-
-    setUpdatingId(userId)
+    setUpdatingId(targetUser.id)
 
     const { error } = await supabase
       .from('profiles')
       .update({ role: newRole })
-      .eq('id', userId)
+      .eq('id', targetUser.id)
 
     if (error) {
-      alert("Error updating role: " + error.message)
-    } else {
-      setUsers(users.map(u => u.id === userId ? { ...u, role: newRole } : u))
+      alert('Failed to update role: ' + error.message)
+      setUpdatingId(null)
+      return
     }
 
+    const newLabel = ROLE_OPTIONS.find((r) => r.value === newRole)?.label || newRole
+    const oldLabel = ROLE_OPTIONS.find((r) => r.value === targetUser.role)?.label || targetUser.role
+
+    // Record in role_audit_logs (ignore if schema columns differ)
+    await supabase.from('role_audit_logs').insert({
+      user_id: targetUser.id,
+      target_email: targetUser.email,
+      old_role: oldLabel,
+      new_role: newLabel,
+      changed_by: adminName,
+    })
+
+    // Notify the user of their new role permissions
+    await supabase.from('notifications').insert({
+      user_id: targetUser.id,
+      title: 'System Role Updated',
+      message: `Your Barangay Lamion account role has been updated from ${oldLabel} to ${newLabel}.`,
+      is_read: false,
+    })
+
+    setToastMsg(`Updated ${targetUser.email} to ${newLabel}`)
+    setTimeout(() => setToastMsg(null), 3500)
+
     setUpdatingId(null)
+    fetchUsers()
   }
 
-  const filteredUsers = users.filter(u =>
-    u.email?.toLowerCase().includes(searchTerm.toLowerCase())
-  )
+  const getRoleBadge = (role: string) => {
+    switch (role) {
+      case 'captain':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900">
+            <Crown className="w-3.5 h-3.5 text-amber-600" /> Barangay Captain
+          </span>
+        )
+      case 'treasurer':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-purple-100 text-purple-800">
+            <Wallet className="w-3.5 h-3.5 text-purple-600" /> Barangay Treasurer
+          </span>
+        )
+      case 'secretary':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800">
+            <FileText className="w-3.5 h-3.5 text-blue-600" /> Secretary
+          </span>
+        )
+      case 'staff':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
+            <UserCog className="w-3.5 h-3.5 text-emerald-600" /> Staff
+          </span>
+        )
+      default:
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-700">
+            <User className="w-3.5 h-3.5 text-gray-500" /> Resident
+          </span>
+        )
+    }
+  }
 
-  if (loading) return <div className="p-8 text-center">Loading users...</div>
+  const getVerificationBadge = (status?: string) => {
+    const s = (status || 'Pending').toLowerCase()
+    if (s === 'verified') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#DCFCE7] text-green-800">
+          <CheckCircle2 className="w-3 h-3" /> Verified
+        </span>
+      )
+    }
+    if (s === 'rejected') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-700">
+          <XCircle className="w-3 h-3" /> Rejected
+        </span>
+      )
+    }
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#FEF08A] text-amber-900">
+        <Clock className="w-3 h-3" /> Pending
+      </span>
+    )
+  }
+
+  const filteredUsers = users.filter((u) => {
+    const matchesRole = roleFilter === 'ALL' || u.role === roleFilter
+    const q = searchTerm.toLowerCase()
+    const matchesSearch =
+      !q ||
+      u.email.toLowerCase().includes(q) ||
+      (u.full_name || '').toLowerCase().includes(q) ||
+      u.role.toLowerCase().includes(q)
+    return matchesRole && matchesSearch
+  })
+
+  if (loading) {
+    return <div className="p-8 text-center text-gray-500">Loading system users...</div>
+  }
 
   return (
-    <AdminGuard>
-      <div className="max-w-6xl mx-auto space-y-8">
+    <div className="max-w-5xl mx-auto space-y-6 pb-12">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-gray-900">User Roles</h1>
-          <p className="text-gray-500 mt-1">Manage permissions and access levels for barangay staff.</p>
+          <h1 className="text-2xl font-bold text-gray-900">User Roles</h1>
+          <p className="text-sm text-gray-500">
+            Manage permissions and access levels for Barangay Lamion officials and staff.
+          </p>
         </div>
 
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-          <div className="p-6 border-b border-gray-200 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-            <h2 className="text-lg font-bold text-gray-900">System Users ({filteredUsers.length})</h2>
-            <div className="relative w-full md:w-64">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input
-                type="text"
-                placeholder="Search by email..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#0A3A2A] outline-none"
-              />
-            </div>
+        {toastMsg && (
+          <div className="inline-flex items-center gap-2 px-4 py-2 bg-[#DCFCE7] text-green-800 border border-green-200 rounded-xl text-xs font-bold shadow-xs">
+            <UserCheck className="w-4 h-4" /> {toastMsg}
+          </div>
+        )}
+      </div>
+
+      {/* Main Card */}
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+        {/* Card Top Toolbar */}
+        <div className="p-5 border-b border-gray-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-bold text-gray-900 text-base mr-2">
+              System Users ({users.length})
+            </h2>
+            {(['ALL', 'captain', 'treasurer', 'secretary', 'staff', 'resident'] as const).map(
+              (tab) => (
+                <button
+                  key={tab}
+                  onClick={() => setRoleFilter(tab)}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition capitalize ${
+                    roleFilter === tab
+                      ? 'bg-[#0A3A2A] text-white'
+                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                  }`}
+                >
+                  {tab === 'ALL' ? 'All' : tab}
+                </button>
+              )
+            )}
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-gray-50 text-xs text-gray-500 uppercase border-b border-gray-200">
-                  <th className="px-6 py-4 font-semibold">User</th>
-                  <th className="px-6 py-4 font-semibold">Verification</th>
-                  <th className="px-6 py-4 font-semibold">Current Role</th>
-                  <th className="px-6 py-4 font-semibold text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredUsers.map((user) => {
-                  const isVerified = user.verification_status === 'Verified'
-                  const isStaffRole = ['staff', 'secretary', 'super_admin', 'captain'].includes(user.role)
+          <div className="relative w-full md:w-64">
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search user or email..."
+              className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-xl text-xs text-gray-900 placeholder-gray-400 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+            />
+          </div>
+        </div>
 
-                  return (
-                    <tr key={user.id} className="border-b border-gray-100 last:border-0 hover:bg-gray-50">
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-3">
-                          <div className="h-8 w-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-600 font-bold border border-gray-200">
-                            {user.email?.charAt(0).toUpperCase()}
-                          </div>
-                          <div>
-                            <p className="text-sm font-medium text-gray-900">{user.email}</p>
-                          </div>
+        {/* Users Table */}
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-gray-200 bg-gray-50/70 text-[11px] font-bold uppercase text-gray-400">
+                <th className="py-3.5 px-6">User</th>
+                <th className="py-3.5 px-4">Verification</th>
+                <th className="py-3.5 px-4">Current Role</th>
+                <th className="py-3.5 px-6 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100 text-sm">
+              {filteredUsers.map((u) => {
+                const isVerified = (u.verification_status || '').toLowerCase() === 'verified'
+                const isPrimaryCaptain = u.email.toLowerCase() === 'mchaeldeleon@gmail.com'
+                const initial = (u.full_name || u.email || 'U').charAt(0).toUpperCase()
+
+                return (
+                  <tr key={u.id} className="hover:bg-gray-50/80 transition">
+                    <td className="py-4 px-6">
+                      <div className="flex items-center gap-3">
+                        <div className="w-9 h-9 rounded-full bg-[#E8F5F1] text-[#0A3A2A] font-bold text-xs flex items-center justify-center shrink-0">
+                          {initial}
                         </div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold
-                          ${isVerified ? 'bg-green-100 text-green-700' :
-                            user.verification_status === 'Rejected' ? 'bg-red-100 text-red-700' :
-                            'bg-yellow-100 text-yellow-700'}`}>
-                          {user.verification_status || 'Pending'}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4">
-                        <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold
-                          ${user.role === 'super_admin' ? 'bg-purple-100 text-purple-700' :
-                            user.role === 'secretary' ? 'bg-blue-100 text-blue-700' :
-                            user.role === 'staff' ? 'bg-green-100 text-green-700' :
-                            'bg-gray-100 text-gray-700'}`}>
-                          {user.role === 'super_admin' ? <Shield className="w-3 h-3" /> : <User className="w-3 h-3" />}
-                          {user.role === 'super_admin' ? 'Captain' :
-                           user.role === 'secretary' ? 'Secretary' :
-                           user.role === 'staff' ? 'Staff' : 'Resident'}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 text-right">
-                        <div className="relative inline-block text-left">
-                          <select
-                            disabled={updatingId === user.id}
-                            value={user.role}
-                            onChange={(e) => handleRoleChange(user.id, e.target.value)}
-                            className="appearance-none bg-white border border-gray-300 text-gray-700 text-sm rounded-lg focus:ring-[#0A3A2A] focus:border-[#0A3A2A] block w-48 p-2 pr-8 cursor-pointer hover:bg-gray-50 disabled:opacity-50"
-                          >
-                            <option value="resident">Resident</option>
-
-                            {/* Only show Staff/Secretary options if VERIFIED */}
-                            {isVerified ? (
-                              <>
-                                <option value="staff">Barangay Staff</option>
-                                <option value="secretary">Secretary</option>
-                              </>
-                            ) : (
-                              <option value="staff" disabled>Staff (Verify Resident First)</option>
-                            )}
-
-                            {/* Only show Captain option if user IS the captain OR no captain exists */}
-                            {(user.role === 'super_admin' || !existingSuperAdmin) && isVerified && (
-                              <option value="super_admin">Captain (Super Admin)</option>
-                            )}
-                          </select>
-                          <ChevronDown className="w-4 h-4 text-gray-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <div>
+                          <p className="font-semibold text-gray-900 text-xs">
+                            {u.full_name || u.email}
+                          </p>
+                          {u.full_name && (
+                            <p className="text-[11px] text-gray-400">{u.email}</p>
+                          )}
                         </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </div>
+                    </td>
 
-          {/* Warning note */}
-          <div className="p-4 bg-orange-50 border-t border-orange-100 flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-orange-600 mt-0.5 shrink-0" />
-            <p className="text-xs text-orange-700">
-              Only <strong>Verified</strong> residents can be promoted to Staff, Secretary, or Captain. Go to <strong>Verifications</strong> to approve pending residents first.
-            </p>
-          </div>
+                    <td className="py-4 px-4">{getVerificationBadge(u.verification_status)}</td>
+
+                    <td className="py-4 px-4">{getRoleBadge(u.role)}</td>
+
+                    <td className="py-4 px-6 text-right">
+                      <select
+                        value={u.role}
+                        disabled={!isVerified || isPrimaryCaptain || updatingId === u.id}
+                        onChange={(e) => handleRoleChange(u, e.target.value)}
+                        title={
+                          !isVerified
+                            ? 'Only Verified residents can be assigned staff roles'
+                            : isPrimaryCaptain
+                            ? 'Primary Barangay Captain account'
+                            : 'Change user role'
+                        }
+                        className="px-3 py-1.5 bg-white border border-gray-300 rounded-xl text-xs font-medium text-gray-800 focus:ring-2 focus:ring-[#0A3A2A] outline-none disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed"
+                      >
+                        {ROLE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Footer Rule Callout */}
+        <div className="px-6 py-3.5 bg-amber-50/80 border-t border-amber-100 flex items-center gap-2 text-xs text-amber-800">
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+          <span>
+            Only <strong>Verified</strong> residents can be promoted to Staff, Secretary, Treasurer,
+            or Captain. Go to{' '}
+            <Link
+              href="/dashboard/admin/verifications"
+              className="font-bold underline hover:text-amber-950"
+            >
+              Verifications
+            </Link>{' '}
+            to approve pending residents first.
+          </span>
         </div>
       </div>
-    </AdminGuard>
+    </div>
   )
 }

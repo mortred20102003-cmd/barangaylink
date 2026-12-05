@@ -11,37 +11,43 @@ export default function AdminGuard({ children }: { children: React.ReactNode }) 
 
   useEffect(() => {
     const checkAdmin = async () => {
-      const { data: { user } } = await supabase.auth.getUser()
-      
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+
       if (!user) {
         router.push('/login')
         return
       }
 
-      // --- 1. HARDCODE SUPER ADMIN EMAIL ---
       const SUPER_ADMIN_EMAIL = 'mchaeldeleon@gmail.com'
-      
       let userRole = ''
 
-      if (user.email === SUPER_ADMIN_EMAIL) {
+      if (user.email?.toLowerCase() === SUPER_ADMIN_EMAIL) {
         userRole = 'super_admin'
       } else {
-        // Check database for other roles
         const { data } = await supabase
           .from('profiles')
           .select('role')
           .eq('id', user.id)
           .single()
-        
-        userRole = data?.role || 'resident'
+
+        userRole = (data?.role || 'resident').toLowerCase().trim()
       }
 
-      const authorizedRoles = ['super_admin', 'admin', 'captain', 'secretary', 'staff']
-      
+      const authorizedRoles = [
+        'super_admin',
+        'admin',
+        'captain',
+        'secretary',
+        'staff',
+        'treasurer',
+      ]
+
       if (authorizedRoles.includes(userRole)) {
         setIsAuthorized(true)
-        // Save role to localStorage so the dashboard page can read it
-        localStorage.setItem('userRole', userRole) 
+        localStorage.setItem('userRole', userRole)
+        localStorage.setItem('user_role', userRole)
       } else {
         router.push('/dashboard')
       }

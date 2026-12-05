@@ -20,7 +20,10 @@ export default function StaffLoginPage() {
     setError(null)
 
     // 1. Try to log in with Supabase
-    const { data: authData, error: authError } = await supabase.auth.signInWithPassword({ email, password })
+    const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    })
 
     if (authError) {
       setError(authError.message)
@@ -36,34 +39,47 @@ export default function StaffLoginPage() {
       .single()
 
     if (profileError) {
-      setError("Database Error: " + profileError.message)
+      setError('Database Error: ' + profileError.message)
       setLoading(false)
       return
     }
 
-    // FIX: Allow all authorized staff roles to log in
-    const authorizedRoles = ['super_admin', 'admin', 'captain', 'secretary', 'staff']
-    
-    if (!profile || !authorizedRoles.includes(profile.role)) {
+    const authorizedRoles = [
+      'staff',
+      'secretary',
+      'treasurer',
+      'captain',
+      'admin',
+      'super_admin',
+    ]
+
+    const role = (profile?.role || '').toLowerCase().trim()
+
+    if (!authorizedRoles.includes(role)) {
       await supabase.auth.signOut()
-      setError(`Access Denied. Your role is: ${profile?.role || 'Missing'}`)
+      setError(`Access Denied. Your role is: ${role || 'resident'}`)
       setLoading(false)
       return
     }
 
-    // 3. Success! Redirect to the Admin Dashboard
-    router.push('/dashboard/admin')
+    localStorage.setItem('user_role', role)
+    localStorage.setItem('userRole', role)
+
+    // 3. Redirect based on staff role
+    if (role === 'treasurer') {
+      router.push('/dashboard/admin/payments')
+    } else {
+      router.push('/dashboard/admin')
+    }
   }
 
   return (
     <div className="relative flex min-h-screen items-center justify-center bg-[#F3F4F6] overflow-hidden font-sans">
-      
       {/* Different Background Colors to indicate Staff Portal */}
       <div className="absolute top-[-10%] left-[-10%] w-[30rem] h-[30rem] bg-[#0A3A2A] opacity-10 rounded-full blur-3xl"></div>
       <div className="absolute bottom-[-10%] right-[-10%] w-[25rem] h-[25rem] bg-[#0A3A2A] opacity-10 rounded-full blur-2xl"></div>
 
       <div className="relative z-10 w-full max-w-md bg-white/90 backdrop-blur-md px-8 py-10 rounded-[2.5rem] shadow-[0_20px_50px_rgba(0,0,0,0.05)] border border-white">
-        
         {/* Floating Staff Icon */}
         <div className="absolute -top-8 left-1/2 -translate-x-1/2 bg-white p-4 rounded-full shadow-[0_10px_20px_rgba(0,0,0,0.08)]">
           <div className="bg-[#0A3A2A] p-3 rounded-full">

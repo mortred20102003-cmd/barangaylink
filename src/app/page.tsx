@@ -1,29 +1,35 @@
 import Link from 'next/link'
-import { Anchor, FileText, Home, Shield, AlertCircle, User, CheckCircle2 } from 'lucide-react'
+import { FileText, Home, Shield, AlertCircle, User, ArrowRight } from 'lucide-react'
 
 export default function LandingPage() {
   return (
     <div className="min-h-screen bg-white font-sans text-gray-900">
-      
       {/* Navigation */}
       <header className="bg-white border-b border-gray-100 sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="bg-[#0A3A2A] rounded-full p-2">
-              <Anchor className="w-6 h-6 text-white" />
+            <div className="w-11 h-11 rounded-full bg-white p-1 border border-gray-200 flex items-center justify-center overflow-hidden shrink-0 shadow-xs">
+              <img
+                src="/bongao-logo.png"
+                alt="Municipality of Bongao Seal"
+                className="w-full h-full object-contain"
+              />
             </div>
             <div>
               <h1 className="text-xl font-bold text-[#0A3A2A] leading-tight">Barangay Lamion</h1>
               <p className="text-xs text-gray-500">LamionLink · Bongao, Tawi-Tawi</p>
             </div>
           </div>
-          
+
           <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-gray-600">
             <Link href="/" className="hover:text-[#0A3A2A]">Home</Link>
             <Link href="#about" className="hover:text-[#0A3A2A]">About</Link>
             <Link href="#services" className="hover:text-[#0A3A2A]">Services</Link>
             <Link href="/login" className="hover:text-[#0A3A2A]">Login</Link>
-            <Link href="/register" className="bg-[#0A3A2A] text-white px-5 py-2.5 rounded-lg hover:bg-[#155A43] transition-colors">
+            <Link
+              href="/register"
+              className="bg-[#0A3A2A] text-white px-5 py-2.5 rounded-lg hover:bg-[#155A43] transition-colors"
+            >
               Register
             </Link>
           </nav>
@@ -34,7 +40,6 @@ export default function LandingPage() {
       <section className="bg-[#0A3A2A] text-white pt-20 pb-32 relative overflow-hidden">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
           <div className="grid lg:grid-cols-2 gap-12 items-center">
-            
             {/* Left Text */}
             <div className="space-y-6">
               <span className="inline-block bg-[#155A43] text-teal-100 text-xs font-bold px-3 py-1 rounded-full tracking-wider uppercase">
@@ -46,12 +51,18 @@ export default function LandingPage() {
               <p className="text-lg text-teal-50/80 max-w-lg">
                 Request certificates, track your applications and keep your household records up to date, all without waiting in line at the barangay hall.
               </p>
-              
+
               <div className="flex flex-wrap gap-4 pt-4">
-                <Link href="/login" className="bg-yellow-400 text-[#0A3A2A] px-6 py-3 rounded-lg font-bold hover:bg-yellow-300 transition-colors shadow-lg">
+                <Link
+                  href="/login"
+                  className="bg-yellow-400 text-[#0A3A2A] px-6 py-3 rounded-lg font-bold hover:bg-yellow-300 transition-colors shadow-lg"
+                >
                   Request Document
                 </Link>
-                <Link href="/register" className="border border-white/30 text-white px-6 py-3 rounded-lg font-bold hover:bg-white/10 transition-colors">
+                <Link
+                  href="/register"
+                  className="border border-white/30 text-white px-6 py-3 rounded-lg font-bold hover:bg-white/10 transition-colors"
+                >
                   Register Now
                 </Link>
               </div>
@@ -70,8 +81,8 @@ export default function LandingPage() {
                     Ready for Pickup
                   </span>
                 </div>
-                
-                {/* Mock Progress Bar */}
+
+                {/* Progress Bar */}
                 <div className="relative pt-2">
                   <div className="overflow-hidden h-2 mb-4 text-xs flex rounded-full bg-gray-100">
                     <div className="w-3/4 bg-[#0A3A2A] rounded-full"></div>
@@ -85,7 +96,6 @@ export default function LandingPage() {
                 </div>
               </div>
             </div>
-
           </div>
         </div>
       </section>
@@ -98,50 +108,80 @@ export default function LandingPage() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-6">
-          {/* Card 1 */}
-          <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-shadow cursor-pointer">
+          <Link
+            href="/login"
+            className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md hover:border-[#0A3A2A]/20 transition-all block group"
+          >
             <div className="w-10 h-10 rounded-lg bg-teal-50 flex items-center justify-center mb-4">
               <FileText className="w-5 h-5 text-[#0A3A2A]" />
             </div>
-            <h3 className="font-bold text-gray-900 mb-2">Barangay Clearance</h3>
-            <p className="text-xs text-gray-500 leading-relaxed">For employment, travel, business and other official purposes.</p>
-          </div>
+            <h3 className="font-bold text-gray-900 mb-2 group-hover:text-[#0A3A2A] flex items-center justify-between">
+              Barangay Clearance <ArrowRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity" />
+            </h3>
+            <p className="text-xs text-gray-500 leading-relaxed">
+              For employment, travel, business and other official purposes.
+            </p>
+          </Link>
 
-          {/* Card 2 */}
-          <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-shadow cursor-pointer">
+          <Link
+            href="/login"
+            className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md hover:border-[#0A3A2A]/20 transition-all block group"
+          >
             <div className="w-10 h-10 rounded-lg bg-teal-50 flex items-center justify-center mb-4">
               <Home className="w-5 h-5 text-[#0A3A2A]" />
             </div>
-            <h3 className="font-bold text-gray-900 mb-2">Certificate of Residency</h3>
-            <p className="text-xs text-gray-500 leading-relaxed">Proof that you live in Barangay Lamion.</p>
-          </div>
+            <h3 className="font-bold text-gray-900 mb-2 group-hover:text-[#0A3A2A] flex items-center justify-between">
+              Certificate of Residency <ArrowRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity" />
+            </h3>
+            <p className="text-xs text-gray-500 leading-relaxed">
+              Proof that you live in Barangay Lamion.
+            </p>
+          </Link>
 
-          {/* Card 3 */}
-          <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-shadow cursor-pointer">
+          <Link
+            href="/login"
+            className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md hover:border-[#0A3A2A]/20 transition-all block group"
+          >
             <div className="w-10 h-10 rounded-lg bg-teal-50 flex items-center justify-center mb-4">
               <Shield className="w-5 h-5 text-[#0A3A2A]" />
             </div>
-            <h3 className="font-bold text-gray-900 mb-2">Certificate of Indigency</h3>
-            <p className="text-xs text-gray-500 leading-relaxed">For assistance programs and fee waivers.</p>
-          </div>
+            <h3 className="font-bold text-gray-900 mb-2 group-hover:text-[#0A3A2A] flex items-center justify-between">
+              Certificate of Indigency <ArrowRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity" />
+            </h3>
+            <p className="text-xs text-gray-500 leading-relaxed">
+              For assistance programs and fee waivers.
+            </p>
+          </Link>
 
-          {/* Card 4 */}
-          <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-shadow cursor-pointer">
+          <Link
+            href="/login"
+            className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md hover:border-[#0A3A2A]/20 transition-all block group"
+          >
             <div className="w-10 h-10 rounded-lg bg-teal-50 flex items-center justify-center mb-4">
               <AlertCircle className="w-5 h-5 text-[#0A3A2A]" />
             </div>
-            <h3 className="font-bold text-gray-900 mb-2">Blotter Assistance</h3>
-            <p className="text-xs text-gray-500 leading-relaxed">Get guidance on filing a report with the barangay.</p>
-          </div>
+            <h3 className="font-bold text-gray-900 mb-2 group-hover:text-[#0A3A2A] flex items-center justify-between">
+              Blotter Assistance <ArrowRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity" />
+            </h3>
+            <p className="text-xs text-gray-500 leading-relaxed">
+              Get guidance on filing a report with the barangay.
+            </p>
+          </Link>
 
-          {/* Card 5 */}
-          <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-shadow cursor-pointer">
+          <Link
+            href="/login"
+            className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md hover:border-[#0A3A2A]/20 transition-all block group"
+          >
             <div className="w-10 h-10 rounded-lg bg-teal-50 flex items-center justify-center mb-4">
               <User className="w-5 h-5 text-[#0A3A2A]" />
             </div>
-            <h3 className="font-bold text-gray-900 mb-2">Resident Verification</h3>
-            <p className="text-xs text-gray-500 leading-relaxed">Confirm your account so you can request documents online.</p>
-          </div>
+            <h3 className="font-bold text-gray-900 mb-2 group-hover:text-[#0A3A2A] flex items-center justify-between">
+              Resident Verification <ArrowRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity" />
+            </h3>
+            <p className="text-xs text-gray-500 leading-relaxed">
+              Confirm your account so you can request documents online.
+            </p>
+          </Link>
         </div>
       </section>
 
@@ -149,7 +189,6 @@ export default function LandingPage() {
       <section id="about" className="bg-[#E8F5F1] py-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid lg:grid-cols-2 gap-12 items-center">
-            
             <div>
               <h2 className="text-3xl font-bold text-gray-900 mb-4">About LamionLink</h2>
               <p className="text-gray-600 leading-relaxed">
@@ -171,11 +210,19 @@ export default function LandingPage() {
                 <p className="text-xs text-gray-500">Track progress, then collect it at the hall.</p>
               </div>
             </div>
-
           </div>
         </div>
       </section>
 
+      {/* Footer */}
+      <footer className="bg-white border-t border-gray-100 py-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-gray-500">
+          <p>© {new Date().getFullYear()} Barangay Lamion · Municipality of Bongao, Tawi-Tawi</p>
+          <Link href="/staff-login" className="font-semibold text-[#0A3A2A] hover:underline">
+            Barangay Personnel Portal →
+          </Link>
+        </div>
+      </footer>
     </div>
   )
 }

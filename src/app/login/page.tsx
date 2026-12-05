@@ -6,6 +6,8 @@ import { supabase } from '../../lib/supabase'
 import Link from 'next/link'
 import { Lock, Mail, Eye, EyeOff } from 'lucide-react'
 
+const STAFF_ROLES = ['super_admin', 'admin', 'captain', 'secretary', 'staff', 'treasurer']
+
 export default function LoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -20,7 +22,10 @@ export default function LoginPage() {
     setError(null)
 
     // 1. Authenticate with Supabase
-    const { data: authData, error: authError } = await supabase.auth.signInWithPassword({ email, password })
+    const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    })
 
     if (authError) {
       setError(authError.message)
@@ -28,34 +33,40 @@ export default function LoginPage() {
       return
     }
 
-    // 2. Fetch the user's role to ensure they are a resident
+    // 2. Fetch the user's role from profiles
     const { data: profile, error: profileError } = await supabase
       .from('profiles')
       .select('role')
       .eq('id', authData.user.id)
-      .single()
+      .maybeSingle()
 
     if (profileError) {
-      setError("Database Error: " + profileError.message)
+      setError('Database Error: ' + profileError.message)
       setLoading(false)
       return
     }
 
-    // 3. SECURITY CHECK: Kick out anyone who isn't a resident
-    if (profile?.role !== 'resident') {
-      await supabase.auth.signOut() // Log them out immediately
-      setError(`Access Denied. This portal is for residents only. Please use the Staff Portal.`)
-      setLoading(false)
-      return
-    }
+    const normalizedRole =
+      authData.user.email?.toLowerCase() === 'mchaeldeleon@gmail.com'
+        ? 'super_admin'
+        : (profile?.role || 'resident').toLowerCase().trim()
 
-    // 4. Success! Redirect to Resident Dashboard
-    router.push('/dashboard')
+    // 3. Store fresh role in localStorage so Sidebar & Guards stay in sync
+    localStorage.setItem('userRole', normalizedRole)
+    localStorage.setItem('user_role', normalizedRole)
+
+    // 4. Route based on role (Staff/Captain/Treasurer -> Admin workspace, Residents -> Resident Dashboard)
+    if (normalizedRole === 'treasurer') {
+      router.push('/dashboard/admin/payments')
+    } else if (STAFF_ROLES.includes(normalizedRole)) {
+      router.push('/dashboard/admin')
+    } else {
+      router.push('/dashboard')
+    }
   }
 
   return (
     <div className="relative flex min-h-screen items-center justify-center bg-[#F3F4F6] overflow-hidden font-sans">
-      
       {/* Background Floating Circles */}
       <div className="absolute top-[-10%] left-[-10%] w-[30rem] h-[30rem] bg-[#0A3A2A] opacity-10 rounded-full blur-3xl"></div>
       <div className="absolute bottom-[-10%] right-[-10%] w-[25rem] h-[25rem] bg-[#155A43] opacity-10 rounded-full blur-2xl"></div>
@@ -64,7 +75,6 @@ export default function LoginPage() {
 
       {/* Main Login Card */}
       <div className="relative z-10 w-full max-w-md bg-white/90 backdrop-blur-md px-8 py-10 rounded-[2.5rem] shadow-[0_20px_50px_rgba(0,0,0,0.05)] border border-white">
-        
         {/* Floating Lock Icon */}
         <div className="absolute -top-8 left-1/2 -translate-x-1/2 bg-white p-4 rounded-full shadow-[0_10px_20px_rgba(0,0,0,0.08)]">
           <div className="bg-[#0A3A2A] p-3 rounded-full">
@@ -84,7 +94,6 @@ export default function LoginPage() {
         )}
 
         <form onSubmit={handleLogin} className="space-y-5">
-          
           {/* Email Input */}
           <div className="relative">
             <Mail className="absolute left-4 top-3.5 w-5 h-5 text-gray-400" />
@@ -147,9 +156,12 @@ export default function LoginPage() {
               Register Account
             </Link>
           </p>
-          
+
           <div className="pt-4 border-t border-gray-200">
-            <Link href="/staff-login" className="text-[#0A3A2A] font-bold hover:underline flex items-center justify-center gap-1">
+            <Link
+              href="/staff-login"
+              className="text-[#0A3A2A] font-bold hover:underline flex items-center justify-center gap-1"
+            >
               Barangay staff? Sign in here &rarr;
             </Link>
           </div>

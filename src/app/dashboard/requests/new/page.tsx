@@ -1,5 +1,6 @@
 'use client'
 
+import { getSafeUser } from '@/lib/getSafeUser'
 import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
@@ -75,7 +76,7 @@ export default function NewRequestPage() {
   const [submitting, setSubmitting] = useState(false)
   const [recentRequests, setRecentRequests] = useState<any[]>([])
   const [userId, setUserId] = useState<string | null>(null)
-  const [verificationStatus, setVerificationStatus] = useState<string>('Pending')
+  const [verificationStatus, setVerificationStatus] = useState<string | null>(null)
 
   // PWA Online / Offline & Sync States
   const [isBrowserOnline, setIsBrowserOnline] = useState(true)
@@ -115,14 +116,28 @@ export default function NewRequestPage() {
   }
 
   const fetchRecentRequests = useCallback(async (uid: string) => {
-    const { data } = await supabase
-      .from('document_requests')
-      .select('*')
-      .eq('user_id', uid)
-      .order('date_requested', { ascending: false })
-      .limit(5)
+    // Load cached requests first for instant/offline display
+    try {
+      const cached = localStorage.getItem(`lamion_requests_cache_${uid}`)
+      if (cached) {
+        setRecentRequests(JSON.parse(cached).slice(0, 5))
+      }
+    } catch {}
 
-    if (data) setRecentRequests(data)
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return
+
+    try {
+      const { data } = await supabase
+        .from('document_requests')
+        .select('*')
+        .eq('user_id', uid)
+        .order('date_requested', { ascending: false })
+        .limit(5)
+
+      if (data) setRecentRequests(data)
+    } catch {
+      // Keep cached recent requests when offline
+    }
   }, [])
 
   // Sync queued offline requests to Supabase when online
@@ -133,12 +148,16 @@ export default function NewRequestPage() {
     if (pending.length === 0) return
 
     setIsSyncing(true)
-    const { error } = await supabase.from('document_requests').insert(pending)
+    try {
+      const { error } = await supabase.from('document_requests').insert(pending)
 
-    if (!error) {
-      localStorage.removeItem(OFFLINE_QUEUE_KEY)
-      setOfflineQueue([])
-      if (userId) await fetchRecentRequests(userId)
+      if (!error) {
+        localStorage.removeItem(OFFLINE_QUEUE_KEY)
+        setOfflineQueue([])
+        if (userId) await fetchRecentRequests(userId)
+      }
+    } catch {
+      // Keep items in offlineQueue if sync fails
     }
     setIsSyncing(false)
   }, [isOnline, isSyncing, userId, fetchRecentRequests])
@@ -154,26 +173,56 @@ export default function NewRequestPage() {
     window.addEventListener('offline', handleOffline)
 
     const init = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
+      const { user, isOffline } = await getSafeUser()
       if (!user) {
         setLoading(false)
         return
       }
+
       setUserId(user.id)
 
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('verification_status')
-        .eq('id', user.id)
-        .single()
-
-      if (profile?.verification_status) {
-        setVerificationStatus(profile.verification_status)
-      }
+      // Hydrate verification status from cache immediately
+      let cachedProfileObj: any = null
+      try {
+        const cachedProfileRaw = localStorage.getItem(`lamion_profile_cache_${user.id}`)
+        if (cachedProfileRaw) {
+          cachedProfileObj = JSON.parse(cachedProfileRaw)
+          if (cachedProfileObj.profile?.verification_status) {
+            setVerificationStatus(cachedProfileObj.profile.verification_status)
+          }
+        }
+      } catch {}
 
       await fetchRecentRequests(user.id)
+
+      if (isOffline) {
+        setVerificationStatus((prev) => prev || 'Pending')
+        setLoading(false)
+        return
+      }
+
+      try {
+        const { data } = await supabase
+          .from('profiles')
+          .select('verification_status')
+          .eq('id', user.id)
+          .maybeSingle()
+
+        const resolvedStatus = data?.verification_status || 'Pending'
+        setVerificationStatus(resolvedStatus)
+
+        // Keep localStorage cache in sync with latest verification status
+        if (cachedProfileObj?.profile) {
+          cachedProfileObj.profile.verification_status = resolvedStatus
+          localStorage.setItem(
+            `lamion_profile_cache_${user.id}`,
+            JSON.stringify(cachedProfileObj)
+          )
+        }
+      } catch {
+        setVerificationStatus((prev) => prev || 'Pending')
+      }
+
       setLoading(false)
     }
 
@@ -273,16 +322,20 @@ export default function NewRequestPage() {
 
     // Upload attachment to Supabase Storage if online and file selected
     if (isOnline && attachmentFile) {
-      const filePath = `${userId}/${Date.now()}_${attachmentFile.name}`
-      const { data: uploadData, error: uploadError } = await supabase.storage
-        .from('attachments')
-        .upload(filePath, attachmentFile)
-
-      if (!uploadError && uploadData) {
-        const { data: publicUrlData } = supabase.storage
+      try {
+        const filePath = `${userId}/${Date.now()}_${attachmentFile.name}`
+        const { data: uploadData, error: uploadError } = await supabase.storage
           .from('attachments')
-          .getPublicUrl(filePath)
-        uploadedUrl = publicUrlData?.publicUrl || null
+          .upload(filePath, attachmentFile)
+
+        if (!uploadError && uploadData) {
+          const { data: publicUrlData } = supabase.storage
+            .from('attachments')
+            .getPublicUrl(filePath)
+          uploadedUrl = publicUrlData?.publicUrl || null
+        }
+      } catch {
+        // Proceed even if attachment upload fails
       }
     }
 
@@ -303,7 +356,6 @@ export default function NewRequestPage() {
     })
 
     if (!isOnline) {
-      // Save locally to offline queue
       const updatedQueue = [...offlineQueue, ...requestsToInsert]
       saveOfflineQueue(updatedQueue)
       setGeneratedRefNos(newRefNos)
@@ -317,20 +369,34 @@ export default function NewRequestPage() {
       return
     }
 
-    const { error } = await supabase.from('document_requests').insert(requestsToInsert)
+    try {
+      const { error } = await supabase.from('document_requests').insert(requestsToInsert)
 
-    if (error) {
-      alert('Error: ' + error.message)
-    } else {
+      if (error) {
+        alert('Error: ' + error.message)
+      } else {
+        setGeneratedRefNos(newRefNos)
+        setSavedOfflineMode(false)
+        setShowSuccess(true)
+        setCart([])
+        setAttachmentFile(null)
+        setAttachmentName('')
+        setAgreed(false)
+        await fetchRecentRequests(userId)
+      }
+    } catch {
+      // Fallback to local queue if connection drops right at submit
+      const updatedQueue = [...offlineQueue, ...requestsToInsert]
+      saveOfflineQueue(updatedQueue)
       setGeneratedRefNos(newRefNos)
-      setSavedOfflineMode(false)
+      setSavedOfflineMode(true)
       setShowSuccess(true)
       setCart([])
       setAttachmentFile(null)
       setAttachmentName('')
       setAgreed(false)
-      await fetchRecentRequests(userId)
     }
+
     setSubmitting(false)
   }
 
@@ -361,7 +427,7 @@ export default function NewRequestPage() {
         </button>
       </div>
 
-      {/* SCREEN 4 YELLOW OFFLINE WARNING BANNER */}
+      {/* OFFLINE WARNING BANNER */}
       {!isOnline && (
         <div className="bg-[#FEF08A] border border-amber-300 text-amber-950 px-4 py-3.5 rounded-2xl flex items-center gap-3 shadow-sm">
           <WifiOff className="w-5 h-5 text-amber-800 shrink-0" />
@@ -371,20 +437,20 @@ export default function NewRequestPage() {
         </div>
       )}
 
-      {/* Unverified Account Notice */}
-      {verificationStatus !== 'Verified' && (
-        <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 rounded-2xl flex items-start gap-3 text-sm">
-          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-          <div>
-            <p className="font-bold">Account Verification Status: {verificationStatus}</p>
-            <p className="text-xs text-amber-800 mt-0.5">
-              Make sure your Valid ID is uploaded in your Profile so staff can approve your
-              document requests faster.
-            </p>
+      {/* Unverified Account Notice — hidden once Verified or Approved */}
+      {verificationStatus &&
+        !['verified', 'approved'].includes(verificationStatus.toLowerCase().trim()) && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 rounded-2xl flex items-start gap-3 text-sm">
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">Account Verification Status: {verificationStatus}</p>
+              <p className="text-xs text-amber-800 mt-0.5">
+                Make sure your Valid ID is uploaded in your Profile so staff can approve your
+                document requests faster.
+              </p>
+            </div>
           </div>
-        </div>
-      )}
-
+        )}
       <div>
         <h1 className="text-3xl font-bold text-[#0A3A2A]">Request Documents</h1>
         <p className="text-gray-500 mt-1">
@@ -629,7 +695,7 @@ export default function NewRequestPage() {
 
         {/* RIGHT: CIRCULAR SYNC STATUS + RECENT REQUESTS */}
         <div className="space-y-6">
-          {/* SCREEN 4 CIRCULAR SYNC PROGRESS INDICATOR */}
+          {/* CIRCULAR SYNC PROGRESS INDICATOR */}
           <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm text-center space-y-4">
             <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wider">
               PWA Sync Status
