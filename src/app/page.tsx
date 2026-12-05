@@ -217,7 +217,7 @@ export default function LandingPage() {
       {/* Footer */}
       <footer className="bg-white border-t border-gray-100 py-8">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-gray-500">
-          <p>© {new Date().getFullYear()} Barangay Lamion · Municipality of Bongao, Tawi-Tawi</p>
+          <p>© 2026 Barangay Lamion · Municipality of Bongao, Tawi-Tawi</p>
           <Link href="/staff-login" className="font-semibold text-[#0A3A2A] hover:underline">
             Barangay Personnel Portal →
           </Link>
