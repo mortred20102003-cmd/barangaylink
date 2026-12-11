@@ -1,73 +1,101 @@
-const CACHE_NAME = 'lamionlink-pwa-v2'
+const CACHE_NAME = 'lamionlink-pwa-v3'
 
-const PRECACHE_URLS = [
+const CORE_ROUTES = [
   '/',
   '/login',
+  '/register',
   '/dashboard',
   '/dashboard/requests',
-  '/dashboard/requests/new',
+  '/dashboard/announcements',
   '/dashboard/profile',
   '/dashboard/messages',
   '/dashboard/notifications',
-  '/manifest.webmanifest',
-  '/bongao-logo.png',
 ]
 
+// 1. Install: pre-cache core shell routes and take control immediately
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {}))
+    caches.open(CACHE_NAME).then((cache) => {
+      return Promise.allSettled(
+        CORE_ROUTES.map((route) =>
+          fetch(route, { cache: 'reload' })
+            .then((res) => {
+              if (res.ok) return cache.put(route, res)
+            })
+            .catch(() => {})
+        )
+      )
+    })
   )
   self.skipWaiting()
 })
 
+// 2. Activate: remove outdated caches and claim all open tabs
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(
+        keys
+          .filter((key) => key !== CACHE_NAME)
+          .map((oldKey) => caches.delete(oldKey))
+      )
     )
   )
   self.clients.claim()
 })
 
+// 3. Fetch: Network-first with automatic cache fallback for GET requests
 self.addEventListener('fetch', (event) => {
   const { request } = event
+
+  // Only cache same-origin GET requests (skip Supabase API & POST requests)
   if (request.method !== 'GET') return
-
   const url = new URL(request.url)
-
-  // Only cache same-origin requests (HTML pages, /_next/static/*.js, CSS, images)
   if (url.origin !== self.location.origin) return
 
-  // Network-first for HTML navigations so fresh builds update automatically
+  // Handle page navigations (HTML)
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
-        .then((response) => {
-          const copy = response.clone()
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy))
-          return response
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.ok) {
+            const copy = networkResponse.clone()
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy))
+          }
+          return networkResponse
         })
-        .catch(() =>
-          caches.match(request).then((cached) => cached || caches.match('/dashboard'))
-        )
+        .catch(async () => {
+          const cachedExact = await caches.match(request)
+          if (cachedExact) return cachedExact
+
+          const cachedPath = await caches.match(url.pathname)
+          if (cachedPath) return cachedPath
+
+          const cachedDashboard = await caches.match('/dashboard')
+          if (cachedDashboard) return cachedDashboard
+
+          return caches.match('/')
+        })
     )
     return
   }
 
-  // Cache-first (with runtime caching) for JS bundles, CSS, fonts, and icons
+  // Handle Next.js static chunks, images, fonts, and RSC payloads
   event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) return cached
+    fetch(request)
+      .then((networkResponse) => {
+        if (networkResponse && networkResponse.ok) {
+          const copy = networkResponse.clone()
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy))
+        }
+        return networkResponse
+      })
+      .catch(async () => {
+        const cached = await caches.match(request)
+        if (cached) return cached
 
-      return fetch(request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const copy = response.clone()
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy))
-          }
-          return response
-        })
-        .catch(() => new Response('', { status: 503, statusText: 'Offline' }))
-    })
+        // Return an empty 503 response for uncached RSC prefetch calls instead of crashing
+        return new Response('', { status: 503, statusText: 'Offline' })
+      })
   )
 })

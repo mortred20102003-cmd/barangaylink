@@ -17,6 +17,19 @@ import {
 import { supabase } from '../../../lib/supabase'
 import AvatarUpload from '@/components/AvatarUpload'
 
+const FAMILY_RELATIONSHIPS = [
+  'Parent (Mother / Father)',
+  'Spouse',
+  'Sibling (Brother / Sister)',
+  'Child (Son / Daughter)',
+  'Grandparent',
+  'Aunt / Uncle',
+  'Cousin',
+  'Legal Guardian',
+]
+
+const PH_MOBILE_REGEX = /^09\d{9}$/
+
 export default function ProfilePage() {
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -37,6 +50,9 @@ export default function ProfilePage() {
   const [correctionValue, setCorrectionValue] = useState('')
   const [correctionReason, setCorrectionReason] = useState('')
   const [submittingCorrection, setSubmittingCorrection] = useState(false)
+
+  const [maxBirthDate, setMaxBirthDate] = useState('')
+  const minBirthDate = '1900-01-01'
 
   const [profile, setProfile] = useState({
     fullname: '',
@@ -59,9 +75,39 @@ export default function ProfilePage() {
     verified_by_name: '',
   })
 
+  useEffect(() => {
+    const today = new Date()
+    const maxAllowedDate = new Date(
+      today.getFullYear() - 10,
+      today.getMonth(),
+      today.getDate()
+    )
+    setMaxBirthDate(maxAllowedDate.toISOString().split('T')[0])
+  }, [])
+
+  const isValidBirthDate = (dateStr: string) => {
+    if (!dateStr) return true
+    const selectedDate = new Date(`${dateStr}T00:00:00`)
+    const minAgeCutoff = new Date()
+    minAgeCutoff.setHours(23, 59, 59, 999)
+    minAgeCutoff.setFullYear(minAgeCutoff.getFullYear() - 10)
+
+    return (
+      !Number.isNaN(selectedDate.getTime()) &&
+      selectedDate <= minAgeCutoff &&
+      dateStr >= minBirthDate
+    )
+  }
+
+  const isValidPersonName = (name: string) => {
+    const trimmed = name.trim()
+    // Must be at least 2 characters and contain letters (rejects numbers like "2")
+    return trimmed.length >= 2 && /[a-zA-ZÀ-ÿ]/.test(trimmed) && !/^\d+$/.test(trimmed)
+  }
+
   const showToast = (type: 'success' | 'error', message: string) => {
     setToast({ type, message })
-    setTimeout(() => setToast(null), 3500)
+    setTimeout(() => setToast(null), 4000)
   }
 
   const calculateCompleteness = useCallback((p: typeof profile) => {
@@ -69,11 +115,15 @@ export default function ProfilePage() {
       p.fullname,
       p.birthday,
       p.address,
-      p.contact,
+      PH_MOBILE_REGEX.test(p.contact) ? p.contact : '',
       p.civil_status,
       p.occupation,
-      p.emergency_contact_name,
-      p.emergency_contact_number,
+      isValidPersonName(p.household_head) ? p.household_head : '',
+      isValidPersonName(p.emergency_contact_name) ? p.emergency_contact_name : '',
+      PH_MOBILE_REGEX.test(p.emergency_contact_number) ? p.emergency_contact_number : '',
+      FAMILY_RELATIONSHIPS.includes(p.emergency_contact_relationship)
+        ? p.emergency_contact_relationship
+        : '',
       p.valid_id_uploaded,
     ]
     const filledFields = fields.filter((f) => f !== null && f !== '' && f !== false).length
@@ -96,7 +146,6 @@ export default function ProfilePage() {
       const offlineNow = typeof navigator !== 'undefined' ? !navigator.onLine : false
       setIsOffline(offlineNow)
 
-      // Read persisted session first so offline reloads keep the profile accessible
       const {
         data: { session },
       } = await supabase.auth.getSession()
@@ -117,7 +166,6 @@ export default function ProfilePage() {
       setUserId(activeUser.id)
       setUserEmail(activeUser.email || '')
 
-      // Load cached profile snapshot immediately
       try {
         const cachedRaw = localStorage.getItem(`lamion_profile_cache_${activeUser.id}`)
         if (cachedRaw) {
@@ -178,7 +226,11 @@ export default function ProfilePage() {
             occupation: data.occupation || '',
             emergency_contact_name: data.emergency_contact_name || '',
             emergency_contact_number: data.emergency_contact_number || '',
-            emergency_contact_relationship: data.emergency_contact_relationship || '',
+            emergency_contact_relationship: FAMILY_RELATIONSHIPS.includes(
+              data.emergency_contact_relationship
+            )
+              ? data.emergency_contact_relationship
+              : '',
             valid_id_uploaded: Boolean(data.valid_id_uploaded || data.id_url),
             id_url: data.id_url || '',
             household_id:
@@ -232,9 +284,29 @@ export default function ProfilePage() {
   }, [calculateCompleteness])
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
-    const value =
-      e.target.name === 'household_members' ? Number(e.target.value) || 1 : e.target.value
-    setProfile((prev) => ({ ...prev, [e.target.name]: value }))
+    const { name, value } = e.target
+
+    if (name === 'household_members') {
+      const parsed = Math.max(1, Math.min(30, Number(value) || 1))
+      setProfile((prev) => ({ ...prev, household_members: parsed }))
+      return
+    }
+
+    // Enforce digits only (max 11) for Philippine mobile numbers
+    if (name === 'contact' || name === 'emergency_contact_number') {
+      const digitsOnly = value.replace(/\D/g, '').slice(0, 11)
+      setProfile((prev) => ({ ...prev, [name]: digitsOnly }))
+      return
+    }
+
+    // Strip digits from person name fields so numbers like "2" cannot be typed
+    if (name === 'household_head' || name === 'emergency_contact_name' || name === 'fullname') {
+      const cleanedName = value.replace(/[0-9]/g, '')
+      setProfile((prev) => ({ ...prev, [name]: cleanedName }))
+      return
+    }
+
+    setProfile((prev) => ({ ...prev, [name]: value }))
   }
 
   const isVerified = profile.verification_status?.toLowerCase() === 'verified'
@@ -247,23 +319,74 @@ export default function ProfilePage() {
       showToast('error', 'You are offline. Reconnect to save profile updates.')
       return
     }
+
+    // 1. Validate Date of Birth (Age 10+ & no 2027+)
+    if (!isVerified && profile.birthday && !isValidBirthDate(profile.birthday)) {
+      showToast(
+        'error',
+        'Invalid date of birth. Resident must be at least 10 years old (no future years).'
+      )
+      return
+    }
+
+    // 2. Validate Resident Philippine Mobile Number (must start with 09 and be 11 digits)
+    if (profile.contact && !PH_MOBILE_REGEX.test(profile.contact)) {
+      showToast(
+        'error',
+        'Contact Number must be an 11-digit Philippine mobile number starting with 09 (e.g., 09171234567).'
+      )
+      return
+    }
+
+    // 3. Validate Household Head Name (must be a real person's name, not a number)
+    if (profile.household_head.trim() && !isValidPersonName(profile.household_head)) {
+      showToast('error', 'Head of Household must be a valid full name (e.g., Juan Dela Cruz).')
+      return
+    }
+
+    // 4. Validate Emergency Contact (must be a family member/relative + 09XXXXXXXXX)
+    const hasAnyEmergencyField =
+      profile.emergency_contact_name.trim() ||
+      profile.emergency_contact_number.trim() ||
+      profile.emergency_contact_relationship
+
+    if (hasAnyEmergencyField) {
+      if (!isValidPersonName(profile.emergency_contact_name)) {
+        showToast('error', 'Please enter the full name of your family member / relative.')
+        return
+      }
+      if (!PH_MOBILE_REGEX.test(profile.emergency_contact_number)) {
+        showToast(
+          'error',
+          'Emergency Contact Number must be an 11-digit Philippine mobile number starting with 09.'
+        )
+        return
+      }
+      if (!FAMILY_RELATIONSHIPS.includes(profile.emergency_contact_relationship)) {
+        showToast(
+          'error',
+          'Emergency Contact must be a family member or relative. Please select a valid relationship.'
+        )
+        return
+      }
+    }
+
     setSaving(true)
 
     const updatePayload: Record<string, any> = {
-      address: profile.address,
+      address: profile.address.trim(),
       contact: profile.contact,
       civil_status: profile.civil_status,
-      occupation: profile.occupation,
-      emergency_contact_name: profile.emergency_contact_name,
+      occupation: profile.occupation.trim(),
+      emergency_contact_name: profile.emergency_contact_name.trim(),
       emergency_contact_number: profile.emergency_contact_number,
       emergency_contact_relationship: profile.emergency_contact_relationship,
-      household_head: profile.household_head,
+      household_head: profile.household_head.trim(),
       household_members: profile.household_members,
     }
 
-    // Allow editing legal name & birthday while not yet Verified
     if (!isVerified) {
-      updatePayload.fullname = profile.fullname
+      updatePayload.fullname = profile.fullname.trim()
       updatePayload.birthday = profile.birthday || null
     }
 
@@ -352,7 +475,7 @@ export default function ProfilePage() {
     if (!userEmail || isOffline) return
     setSendingReset(true)
     const { error } = await supabase.auth.resetPasswordForEmail(userEmail, {
-      redirectTo: `${window.location.origin}/login`,
+      redirectTo: `${window.location.origin}/reset-password`,
     })
     if (error) {
       showToast('error', error.message)
@@ -365,6 +488,15 @@ export default function ProfilePage() {
   const submitCorrection = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!userId || isOffline) return
+
+    if (correctionField === 'birthday' && !isValidBirthDate(correctionValue)) {
+      showToast(
+        'error',
+        'Invalid date of birth. Resident must be at least 10 years old (no future years).'
+      )
+      return
+    }
+
     setSubmittingCorrection(true)
 
     const { data, error } = await supabase
@@ -456,7 +588,7 @@ export default function ProfilePage() {
           <div>
             <h2 className="text-lg font-bold text-gray-900">Profile Completeness</h2>
             <p className="text-sm text-gray-500">
-              Complete your profile to avoid delays in document requests.
+              Complete all resident, household, and family emergency contact details to avoid delays.
             </p>
           </div>
           <span className="text-2xl font-bold text-[#0A3A2A]">{completionPercent}%</span>
@@ -471,8 +603,8 @@ export default function ProfilePage() {
         </div>
         {completionPercent < 100 && (
           <p className="text-xs text-orange-600 font-medium mt-1 flex items-center gap-1">
-            <AlertTriangle className="w-3.5 h-3.5" /> Missing some information. Fill in all
-            fields and upload a Valid ID to reach 100%.
+            <AlertTriangle className="w-3.5 h-3.5" /> Complete all fields (including valid 09XXXXXXXXX
+            numbers, Household Head name, relative emergency contact, and Valid ID) to reach 100%.
           </p>
         )}
       </div>
@@ -542,11 +674,16 @@ export default function ProfilePage() {
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1 flex items-center gap-1">
                   {isVerified && <Lock className="w-3 h-3 text-gray-400" />} Date of Birth
+                  {!isVerified && (
+                    <span className="text-xs font-normal text-gray-400">(Age 10+)</span>
+                  )}
                 </label>
                 <input
                   type={isVerified ? 'text' : 'date'}
                   name="birthday"
                   value={profile.birthday}
+                  min={isVerified ? undefined : minBirthDate}
+                  max={isVerified ? undefined : maxBirthDate || undefined}
                   onChange={handleChange}
                   disabled={isVerified}
                   className={`w-full px-3 py-2 border rounded-xl ${
@@ -606,27 +743,41 @@ export default function ProfilePage() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-1">Address</label>
+                <label className="block text-sm font-semibold text-gray-700 mb-1">
+                  Complete Address (Barangay Lamion)
+                </label>
                 <input
                   type="text"
                   name="address"
                   value={profile.address}
                   onChange={handleChange}
+                  placeholder="e.g. Purok 5, Lower Katipunan, Lamion"
                   className="w-full px-3 py-2 border border-gray-300 rounded-xl text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
                 />
               </div>
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1">
-                  Contact Number
+                  Contact Number <span className="text-xs font-normal text-gray-400">(PH 09...)</span>
                 </label>
                 <input
-                  type="text"
+                  type="tel"
+                  inputMode="numeric"
                   name="contact"
                   value={profile.contact}
                   onChange={handleChange}
-                  placeholder="09XX XXX XXXX"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                  maxLength={11}
+                  placeholder="09171234567"
+                  className={`w-full px-3 py-2 border rounded-xl text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none ${
+                    profile.contact && !PH_MOBILE_REGEX.test(profile.contact)
+                      ? 'border-red-400 bg-red-50/40'
+                      : 'border-gray-300'
+                  }`}
                 />
+                {profile.contact && !PH_MOBILE_REGEX.test(profile.contact) && (
+                  <p className="text-[11px] text-red-600 mt-1">
+                    Must be 11 digits starting with 09 (e.g., 09171234567).
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1">
@@ -663,9 +814,14 @@ export default function ProfilePage() {
 
           {/* Household Information */}
           <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm">
-            <h2 className="text-xl font-bold text-gray-900 mb-4 flex items-center gap-2">
-              <Home className="w-5 h-5 text-[#0A3A2A]" /> Household Information
-            </h2>
+            <div className="mb-4">
+              <h2 className="text-xl font-bold text-gray-900 flex items-center gap-2">
+                <Home className="w-5 h-5 text-[#0A3A2A]" /> Household Information
+              </h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Official household registry record for Barangay Lamion census & family grouping.
+              </p>
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1">
@@ -687,21 +843,27 @@ export default function ProfilePage() {
                   name="household_head"
                   value={profile.household_head}
                   onChange={handleChange}
+                  placeholder="Full name (e.g. Ahmad Nasirin)"
                   className="w-full px-3 py-2 border border-gray-300 rounded-xl text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
                 />
+                <p className="text-[11px] text-gray-400 mt-1">
+                  Full name of parent, spouse, or primary head
+                </p>
               </div>
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1">
-                  Total Members
+                  Total Family Members
                 </label>
                 <input
                   type="number"
                   min={1}
+                  max={30}
                   name="household_members"
                   value={profile.household_members}
                   onChange={handleChange}
                   className="w-full px-3 py-2 border border-gray-300 rounded-xl text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
                 />
+                <p className="text-[11px] text-gray-400 mt-1">Including yourself (1–30)</p>
               </div>
             </div>
 
@@ -825,36 +987,63 @@ export default function ProfilePage() {
             )}
           </div>
 
-          {/* Emergency Contact */}
+          {/* Emergency Contact (Family / Relatives Only) */}
           <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm">
-            <h2 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
+            <h2 className="text-lg font-bold text-gray-900 mb-1 flex items-center gap-2">
               <AlertCircle className="w-5 h-5 text-red-500" /> Emergency Contact
             </h2>
+            <p className="text-xs text-gray-500 mb-4">
+              Must be an immediate family member or relative.
+            </p>
             <div className="space-y-3">
-              <input
-                type="text"
-                name="emergency_contact_name"
-                placeholder="Contact Person"
-                value={profile.emergency_contact_name}
-                onChange={handleChange}
-                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
-              />
-              <input
-                type="text"
-                name="emergency_contact_number"
-                placeholder="Contact Number"
-                value={profile.emergency_contact_number}
-                onChange={handleChange}
-                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
-              />
-              <input
-                type="text"
-                name="emergency_contact_relationship"
-                placeholder="Relationship (e.g. Spouse)"
-                value={profile.emergency_contact_relationship}
-                onChange={handleChange}
-                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
-              />
+              <div>
+                <input
+                  type="text"
+                  name="emergency_contact_name"
+                  placeholder="Relative's Full Name"
+                  value={profile.emergency_contact_name}
+                  onChange={handleChange}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                />
+              </div>
+              <div>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  name="emergency_contact_number"
+                  placeholder="Mobile No. (09XXXXXXXXX)"
+                  maxLength={11}
+                  value={profile.emergency_contact_number}
+                  onChange={handleChange}
+                  className={`w-full px-3 py-2 border rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none ${
+                    profile.emergency_contact_number &&
+                    !PH_MOBILE_REGEX.test(profile.emergency_contact_number)
+                      ? 'border-red-400 bg-red-50/40'
+                      : 'border-gray-300'
+                  }`}
+                />
+                {profile.emergency_contact_number &&
+                  !PH_MOBILE_REGEX.test(profile.emergency_contact_number) && (
+                    <p className="text-[11px] text-red-600 mt-1">
+                      Must be 11 digits starting with 09.
+                    </p>
+                  )}
+              </div>
+              <div>
+                <select
+                  name="emergency_contact_relationship"
+                  value={profile.emergency_contact_relationship}
+                  onChange={handleChange}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none bg-white"
+                >
+                  <option value="">Select Family Relationship</option>
+                  {FAMILY_RELATIONSHIPS.map((rel) => (
+                    <option key={rel} value={rel}>
+                      {rel}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
@@ -973,7 +1162,10 @@ export default function ProfilePage() {
                 </label>
                 <select
                   value={correctionField}
-                  onChange={(e) => setCorrectionField(e.target.value)}
+                  onChange={(e) => {
+                    setCorrectionField(e.target.value)
+                    setCorrectionValue('')
+                  }}
                   className="w-full px-3 py-2 border border-gray-300 rounded-xl text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
                 >
                   <option value="fullname">Full Name</option>
@@ -986,6 +1178,8 @@ export default function ProfilePage() {
                 </label>
                 <input
                   type={correctionField === 'birthday' ? 'date' : 'text'}
+                  min={correctionField === 'birthday' ? minBirthDate : undefined}
+                  max={correctionField === 'birthday' ? maxBirthDate || undefined : undefined}
                   value={correctionValue}
                   onChange={(e) => setCorrectionValue(e.target.value)}
                   required

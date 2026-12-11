@@ -11,21 +11,18 @@ export default function manifest(): MetadataRoute.Manifest {
     background_color: '#F8FAFC',
     theme_color: '#0A3A2A',
     orientation: 'portrait-primary',
-    icons: [
-      {
-        src: '/bongao-logo.png',
-        sizes: '192x192',
-        type: 'image/png',
-        purpose: 'any',
-      },
-      {
-        src: '/bongao-logo.png',
-        sizes: '512x512',
-        type: 'image/png',
-        purpose: 'maskable',
-      },
 
-      
-    ],
+   icons: [
+  {
+    src: '/icon-192.png',
+    sizes: '192x192',
+    type: 'image/png',
+  },
+  {
+    src: '/icon-512.png',
+    sizes: '512x512',
+    type: 'image/png',
+  },
+],
   }
 }

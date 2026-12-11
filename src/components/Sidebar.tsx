@@ -16,6 +16,9 @@ import {
   MessageSquare,
   Wallet,
   WifiOff,
+  Home,
+  BarChart3,
+  History,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useState, useEffect } from 'react'
@@ -176,6 +179,12 @@ export default function Sidebar() {
       roles: ['super_admin', 'captain', 'secretary'],
     },
     {
+      name: 'Households',
+      href: '/dashboard/admin/households',
+      icon: Home,
+      roles: ['super_admin', 'captain', 'secretary'],
+    },
+    {
       name: 'Processing',
       href: '/dashboard/admin/processing',
       icon: ShieldCheck,
@@ -210,6 +219,18 @@ export default function Sidebar() {
       href: '/dashboard/messages',
       icon: MessageSquare,
       roles: ['super_admin', 'captain', 'secretary'],
+    },
+    {
+      name: 'Reports',
+      href: '/dashboard/admin/reports',
+      icon: BarChart3,
+      roles: ['super_admin', 'captain', 'secretary', 'treasurer'],
+    },
+    {
+      name: 'Audit Trail',
+      href: '/dashboard/admin/audit-trail',
+      icon: History,
+      roles: ['super_admin', 'captain'],
     },
     {
       name: 'User Roles',

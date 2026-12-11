@@ -245,23 +245,23 @@ export default function AdminDashboard() {
         setAuditLogs([
           {
             id: 'fallback-1',
-            user_name: 'Barangay Captain',
+            actor_name: 'Barangay Captain',
             action: 'Approved Document Request',
-            reference_number: 'REF-2026-104291',
+            details: 'REF-2026-104291',
             created_at: new Date().toISOString(),
           },
           {
             id: 'fallback-2',
-            user_name: 'Barangay Secretary',
+            actor_name: 'Barangay Secretary',
             action: 'Released Document',
-            reference_number: 'REF-2026-104188',
+            details: 'REF-2026-104188',
             created_at: new Date(Date.now() - 43 * 60000).toISOString(),
           },
           {
             id: 'fallback-3',
-            user_name: 'Admin',
+            actor_name: 'Admin',
             action: 'Created Resident Record',
-            reference_number: 'RES-2026-0089',
+            details: 'RES-2026-0089',
             created_at: new Date(Date.now() - 90 * 60000).toISOString(),
           },
         ])
@@ -451,7 +451,7 @@ export default function AdminDashboard() {
   ]
 
   const quickActions = [
-    { label: '+ Add Resident', href: '/dashboard/admin/residents', icon: Plus },
+    { label: '+ Add Resident', href: '/dashboard/residents?action=add', icon: Plus },
     { label: '+ Post Announcement', href: '/dashboard/admin/announcements', icon: Megaphone },
     { label: '+ Verify Resident', href: '/dashboard/admin/verifications', icon: ShieldCheck },
     { label: '+ Process Request', href: '/dashboard/admin/processing', icon: ClipboardList },
@@ -484,13 +484,13 @@ export default function AdminDashboard() {
               <FileSpreadsheet className="w-4 h-4" />
               Export Excel
             </button>
-            <button
-              onClick={exportDashboardPDF}
+            <Link
+              href="/dashboard/admin/reports"
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
             >
               <ArrowUpRight className="w-4 h-4" />
               Generate Monthly Report
-            </button>
+            </Link>
           </div>
         </div>
 
@@ -718,10 +718,12 @@ export default function AdminDashboard() {
                 >
                   <div>
                     <p className="font-semibold text-gray-900">
-                      {log.user_name || 'Admin'} {log.action}
+                      {log.actor_name || log.user_name || 'Admin'} {log.action}
                     </p>
-                    {log.reference_number && (
-                      <p className="text-xs font-mono text-gray-500">{log.reference_number}</p>
+                    {(log.details || log.reference_number) && (
+                      <p className="text-xs font-mono text-gray-500">
+                        {log.details || log.reference_number}
+                      </p>
                     )}
                   </div>
                   <span className="text-xs text-gray-400 shrink-0">
@@ -757,13 +759,16 @@ export default function AdminDashboard() {
                   </Link>
                 )
               })}
-              <button
-                onClick={exportDashboardPDF}
+              <Link
+                href="/dashboard/admin/reports"
                 className="flex items-center justify-between w-full px-4 py-2.5 text-sm font-semibold text-white bg-[#0A3A2A] hover:bg-[#155A43] rounded-lg transition-colors"
               >
-                <span>+ Generate Report</span>
-                <FileText className="w-4 h-4" />
-              </button>
+                <span className="flex items-center gap-2">
+                  <FileText className="w-4 h-4" />
+                  + Generate Report
+                </span>
+                <ArrowUpRight className="w-4 h-4 text-emerald-200" />
+              </Link>
             </div>
           </div>
         </div>

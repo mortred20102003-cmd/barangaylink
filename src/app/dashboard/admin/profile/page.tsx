@@ -24,6 +24,20 @@ const ROLE_LABELS: Record<string, string> = {
   admin: 'Barangay Administrator',
 }
 
+const CAPTAIN_DESIGNATIONS = ['Punong Barangay (Barangay Captain)']
+
+const STAFF_DESIGNATIONS = [
+  'Barangay Secretary',
+  'Barangay Treasurer',
+  'Sangguniang Barangay Member (Kagawad)',
+  'SK Chairperson',
+  'Barangay Clerk / Administrative Staff',
+  'Barangay Tanod (Chief / Member)',
+  'Barangay Health Worker (BHW)',
+]
+
+const PH_MOBILE_REGEX = /^09\d{9}$/
+
 export default function AdminProfilePage() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -46,6 +60,11 @@ export default function AdminProfilePage() {
     setToast({ type, message })
     setTimeout(() => setToast(null), 3500)
   }
+
+  const isCaptainRole = role === 'super_admin' || role === 'captain'
+  const allowedDesignations = isCaptainRole
+    ? [...CAPTAIN_DESIGNATIONS, ...STAFF_DESIGNATIONS]
+    : STAFF_DESIGNATIONS
 
   useEffect(() => {
     const fetchProfile = async () => {
@@ -72,6 +91,17 @@ export default function AdminProfilePage() {
           ? 'super_admin'
           : (data?.role || 'staff').toLowerCase().trim()
 
+      const captainAccount = normalizedRole === 'super_admin' || normalizedRole === 'captain'
+      const validList = captainAccount
+        ? [...CAPTAIN_DESIGNATIONS, ...STAFF_DESIGNATIONS]
+        : STAFF_DESIGNATIONS
+
+      const defaultTitle = captainAccount
+        ? 'Punong Barangay (Barangay Captain)'
+        : validList.includes(data?.occupation)
+        ? data.occupation
+        : 'Barangay Clerk / Administrative Staff'
+
       setRole(normalizedRole)
       setAvatarUrl(data?.avatar_url || null)
 
@@ -80,7 +110,7 @@ export default function AdminProfilePage() {
           fullname: data.fullname || data.full_name || '',
           contact: data.contact || data.contact_number || '',
           address: data.address || 'Barangay Lamion, Bongao, Tawi-Tawi',
-          position_title: data.occupation || ROLE_LABELS[normalizedRole] || 'Barangay Official',
+          position_title: validList.includes(data.occupation) ? data.occupation : defaultTitle,
         })
       }
 
@@ -93,14 +123,31 @@ export default function AdminProfilePage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!userId) return
+
+    const cleanName = formData.fullname.trim()
+    if (cleanName.length < 2 || /[0-9_]/.test(cleanName)) {
+      showToast('error', 'Please enter a valid official name (letters and spaces only, no numbers or underscores).')
+      return
+    }
+
+    if (formData.contact && !PH_MOBILE_REGEX.test(formData.contact)) {
+      showToast('error', 'Contact Number must be an 11-digit Philippine mobile number starting with 09.')
+      return
+    }
+
+    if (!allowedDesignations.includes(formData.position_title)) {
+      showToast('error', 'Please select a valid Official Designation authorized for your role.')
+      return
+    }
+
     setSaving(true)
 
     const { error } = await supabase
       .from('profiles')
       .update({
-        fullname: formData.fullname,
+        fullname: cleanName,
         contact: formData.contact,
-        address: formData.address,
+        address: formData.address.trim(),
         occupation: formData.position_title,
       })
       .eq('id', userId)
@@ -118,7 +165,7 @@ export default function AdminProfilePage() {
     if (!email) return
     setSendingReset(true)
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/staff-login`,
+      redirectTo: `${window.location.origin}/reset-password`,
     })
     if (error) {
       showToast('error', error.message)
@@ -195,8 +242,14 @@ export default function AdminProfilePage() {
                     <User className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                     <input
                       type="text"
+                      required
                       value={formData.fullname}
-                      onChange={(e) => setFormData({ ...formData, fullname: e.target.value })}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          fullname: e.target.value.replace(/[0-9_]/g, ''),
+                        })
+                      }
                       placeholder="Hon. / Official Full Name"
                       className="w-full pl-9 pr-3 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
                     />
@@ -207,13 +260,17 @@ export default function AdminProfilePage() {
                   <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">
                     Official Designation
                   </label>
-                  <input
-                    type="text"
+                  <select
                     value={formData.position_title}
                     onChange={(e) => setFormData({ ...formData, position_title: e.target.value })}
-                    placeholder="e.g. Barangay Captain, Treasurer"
-                    className="w-full px-3 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
-                  />
+                    className="w-full px-3 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 bg-white focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                  >
+                    {allowedDesignations.map((title) => (
+                      <option key={title} value={title}>
+                        {title}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div>
@@ -223,11 +280,22 @@ export default function AdminProfilePage() {
                   <div className="relative">
                     <Phone className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                     <input
-                      type="text"
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={11}
                       value={formData.contact}
-                      onChange={(e) => setFormData({ ...formData, contact: e.target.value })}
-                      placeholder="09XX XXX XXXX"
-                      className="w-full pl-9 pr-3 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          contact: e.target.value.replace(/\D/g, '').slice(0, 11),
+                        })
+                      }
+                      placeholder="09171234567"
+                      className={`w-full pl-9 pr-3 py-2.5 border rounded-xl text-sm text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none ${
+                        formData.contact && !PH_MOBILE_REGEX.test(formData.contact)
+                          ? 'border-red-400 bg-red-50/40'
+                          : 'border-gray-300'
+                      }`}
                     />
                   </div>
                 </div>
