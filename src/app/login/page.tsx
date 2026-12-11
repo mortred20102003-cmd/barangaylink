@@ -41,6 +41,7 @@ export default function LoginPage() {
       .maybeSingle()
 
     if (profileError) {
+      await supabase.auth.signOut()
       setError('Database Error: ' + profileError.message)
       setLoading(false)
       return
@@ -51,18 +52,25 @@ export default function LoginPage() {
         ? 'super_admin'
         : (profile?.role || 'resident').toLowerCase().trim()
 
-    // 3. Store fresh role in localStorage so Sidebar & Guards stay in sync
-    localStorage.setItem('userRole', normalizedRole)
-    localStorage.setItem('user_role', normalizedRole)
-
-    // 4. Route based on role (Staff/Captain/Treasurer -> Admin workspace, Residents -> Resident Dashboard)
-    if (normalizedRole === 'treasurer') {
-      router.push('/dashboard/admin/payments')
-    } else if (STAFF_ROLES.includes(normalizedRole)) {
-      router.push('/dashboard/admin')
-    } else {
-      router.push('/dashboard')
+    // 3. Block Barangay Personnel from signing in through the Resident Login portal
+    if (STAFF_ROLES.includes(normalizedRole)) {
+      await supabase.auth.signOut()
+      localStorage.removeItem('userRole')
+      localStorage.removeItem('user_role')
+      localStorage.removeItem('userEmail')
+      setError(
+        'This account belongs to Barangay Personnel. Please sign in through the Barangay Personnel Portal below.'
+      )
+      setLoading(false)
+      return
     }
+
+    // 4. Store resident role in localStorage & route to Resident Dashboard
+    localStorage.setItem('userRole', 'resident')
+    localStorage.setItem('user_role', 'resident')
+    localStorage.setItem('userEmail', authData.user.email || '')
+
+    router.push('/dashboard')
   }
 
   return (
@@ -84,11 +92,11 @@ export default function LoginPage() {
 
         <div className="text-center mb-8 mt-4">
           <h2 className="text-3xl font-extrabold text-[#0A3A2A]">Welcome</h2>
-          <p className="text-sm text-gray-500 mt-2">Login to continue your journey</p>
+          <p className="text-sm text-gray-500 mt-2">Resident Login — Sign in to continue</p>
         </div>
 
         {error && (
-          <div className="bg-red-50 text-red-500 p-3 rounded-xl mb-6 text-sm text-center font-medium">
+          <div className="bg-red-50 border border-red-200 text-red-600 p-3.5 rounded-xl mb-6 text-sm text-center font-medium">
             {error}
           </div>
         )}

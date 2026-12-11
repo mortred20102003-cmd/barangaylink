@@ -237,6 +237,9 @@ export default function ProfilePage() {
     setProfile((prev) => ({ ...prev, [e.target.name]: value }))
   }
 
+  const isVerified = profile.verification_status?.toLowerCase() === 'verified'
+  const isRejected = profile.verification_status?.toLowerCase() === 'rejected'
+
   const handleUpdate = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!userId) return
@@ -246,25 +249,41 @@ export default function ProfilePage() {
     }
     setSaving(true)
 
+    const updatePayload: Record<string, any> = {
+      address: profile.address,
+      contact: profile.contact,
+      civil_status: profile.civil_status,
+      occupation: profile.occupation,
+      emergency_contact_name: profile.emergency_contact_name,
+      emergency_contact_number: profile.emergency_contact_number,
+      emergency_contact_relationship: profile.emergency_contact_relationship,
+      household_head: profile.household_head,
+      household_members: profile.household_members,
+    }
+
+    // Allow editing legal name & birthday while not yet Verified
+    if (!isVerified) {
+      updatePayload.fullname = profile.fullname
+      updatePayload.birthday = profile.birthday || null
+    }
+
     const { error } = await supabase
       .from('profiles')
-      .update({
-        address: profile.address,
-        contact: profile.contact,
-        civil_status: profile.civil_status,
-        occupation: profile.occupation,
-        emergency_contact_name: profile.emergency_contact_name,
-        emergency_contact_number: profile.emergency_contact_number,
-        emergency_contact_relationship: profile.emergency_contact_relationship,
-        household_head: profile.household_head,
-        household_members: profile.household_members,
-      })
+      .update(updatePayload)
       .eq('id', userId)
 
     if (error) {
       showToast('error', 'Error updating profile: ' + error.message)
     } else {
       calculateCompleteness(profile)
+      try {
+        const cachedRaw = localStorage.getItem(`lamion_profile_cache_${userId}`)
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw)
+          cached.profile = profile
+          localStorage.setItem(`lamion_profile_cache_${userId}`, JSON.stringify(cached))
+        }
+      } catch {}
       showToast('success', 'Profile information saved successfully.')
     }
     setSaving(false)
@@ -299,6 +318,7 @@ export default function ProfilePage() {
       .from('profiles')
       .update({
         valid_id_uploaded: true,
+        verification_status: 'Pending',
         ...(publicUrl.startsWith('http') ? { id_url: publicUrl } : {}),
       })
       .eq('id', userId)
@@ -306,10 +326,23 @@ export default function ProfilePage() {
     if (updateError) {
       showToast('error', 'Error saving ID status: ' + updateError.message)
     } else {
-      const updated = { ...profile, valid_id_uploaded: true, id_url: publicUrl }
+      const updated = {
+        ...profile,
+        valid_id_uploaded: true,
+        id_url: publicUrl,
+        verification_status: 'Pending',
+      }
       setProfile(updated)
       calculateCompleteness(updated)
-      showToast('success', 'Valid ID uploaded for barangay verification.')
+      try {
+        const cachedRaw = localStorage.getItem(`lamion_profile_cache_${userId}`)
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw)
+          cached.profile = updated
+          localStorage.setItem(`lamion_profile_cache_${userId}`, JSON.stringify(cached))
+        }
+      } catch {}
+      showToast('success', 'Valid ID uploaded! Your account is back in the verification queue.')
     }
 
     setUploadingId(false)
@@ -377,6 +410,25 @@ export default function ProfilePage() {
             <strong>Offline Mode:</strong> Viewing cached profile records. Editing or uploading
             requires an internet connection.
           </span>
+        </div>
+      )}
+
+      {/* Rejected Account Re-Verification Banner */}
+      {isRejected && (
+        <div className="bg-red-50 border border-red-200 text-red-900 rounded-2xl p-4 flex items-start gap-3">
+          <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+          <div className="space-y-1 text-sm">
+            <p className="font-bold text-red-800">Account Verification Rejected</p>
+            <p className="text-xs text-red-700">
+              {profile.verification_notes
+                ? `Staff Note: "${profile.verification_notes}"`
+                : 'Your previous Valid ID could not be verified (blurry photo, expired ID, or mismatched details).'}
+            </p>
+            <p className="text-xs font-semibold text-red-800 pt-0.5">
+              Please verify your Full Name and Date of Birth below, then upload a clear Valid ID on
+              the right to resubmit for verification.
+            </p>
+          </div>
         </div>
       )}
 
@@ -471,39 +523,54 @@ export default function ProfilePage() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1 flex items-center gap-1">
-                  <Lock className="w-3 h-3 text-gray-400" /> Full Name
+                  {isVerified && <Lock className="w-3 h-3 text-gray-400" />} Full Name
                 </label>
                 <input
                   type="text"
+                  name="fullname"
                   value={profile.fullname}
-                  disabled
-                  className="w-full px-3 py-2 bg-gray-100 border border-gray-200 rounded-xl text-gray-500 cursor-not-allowed"
+                  onChange={handleChange}
+                  disabled={isVerified}
+                  placeholder="Enter your full legal name"
+                  className={`w-full px-3 py-2 border rounded-xl ${
+                    isVerified
+                      ? 'bg-gray-100 border-gray-200 text-gray-500 cursor-not-allowed'
+                      : 'border-gray-300 text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none'
+                  }`}
                 />
               </div>
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1 flex items-center gap-1">
-                  <Lock className="w-3 h-3 text-gray-400" /> Date of Birth
+                  {isVerified && <Lock className="w-3 h-3 text-gray-400" />} Date of Birth
                 </label>
                 <input
-                  type="text"
+                  type={isVerified ? 'text' : 'date'}
+                  name="birthday"
                   value={profile.birthday}
-                  disabled
-                  className="w-full px-3 py-2 bg-gray-100 border border-gray-200 rounded-xl text-gray-500 cursor-not-allowed"
+                  onChange={handleChange}
+                  disabled={isVerified}
+                  className={`w-full px-3 py-2 border rounded-xl ${
+                    isVerified
+                      ? 'bg-gray-100 border-gray-200 text-gray-500 cursor-not-allowed'
+                      : 'border-gray-300 text-gray-900 focus:ring-2 focus:ring-[#0A3A2A] outline-none'
+                  }`}
                 />
               </div>
             </div>
 
-            <div className="bg-orange-50 p-3 rounded-xl text-xs text-orange-700 flex flex-wrap justify-between items-center gap-2">
-              <span>Need to update your legal name or birth date?</span>
-              <button
-                type="button"
-                disabled={isOffline}
-                onClick={() => setIsCorrectionModalOpen(true)}
-                className="font-bold underline hover:text-orange-900 disabled:opacity-50"
-              >
-                Submit Correction Request
-              </button>
-            </div>
+            {isVerified && (
+              <div className="bg-orange-50 p-3 rounded-xl text-xs text-orange-700 flex flex-wrap justify-between items-center gap-2">
+                <span>Need to update your legal name or birth date?</span>
+                <button
+                  type="button"
+                  disabled={isOffline}
+                  onClick={() => setIsCorrectionModalOpen(true)}
+                  className="font-bold underline hover:text-orange-900 disabled:opacity-50"
+                >
+                  Submit Correction Request
+                </button>
+              </div>
+            )}
 
             {correctionHistory.length > 0 && (
               <div className="bg-gray-50 p-3 rounded-xl border border-gray-200 space-y-1.5">
@@ -696,7 +763,7 @@ export default function ProfilePage() {
             <h2 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
               <IdCard className="w-5 h-5 text-[#0A3A2A]" /> Valid ID
             </h2>
-            {profile.valid_id_uploaded ? (
+            {profile.valid_id_uploaded && !isRejected ? (
               <div className="bg-[#E8F5F1] border border-green-200 rounded-xl p-4 text-center space-y-2">
                 <CheckCircle2 className="w-8 h-8 text-green-600 mx-auto" />
                 <p className="text-sm font-bold text-[#0A3A2A]">ID Uploaded</p>
@@ -729,10 +796,22 @@ export default function ProfilePage() {
                 </div>
               </div>
             ) : (
-              <label className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center hover:bg-gray-50 transition-colors cursor-pointer block">
-                <Upload className="w-8 h-8 text-gray-400 mx-auto mb-2" />
+              <label
+                className={`border-2 border-dashed rounded-xl p-6 text-center hover:bg-gray-50 transition-colors cursor-pointer block ${
+                  isRejected ? 'border-red-300 bg-red-50/40' : 'border-gray-300'
+                }`}
+              >
+                <Upload
+                  className={`w-8 h-8 mx-auto mb-2 ${
+                    isRejected ? 'text-red-500' : 'text-gray-400'
+                  }`}
+                />
                 <p className="text-sm font-semibold text-gray-700">
-                  {uploadingId ? 'Uploading...' : 'Upload Valid ID'}
+                  {uploadingId
+                    ? 'Uploading...'
+                    : isRejected
+                    ? 'Re-upload Valid ID'
+                    : 'Upload Valid ID'}
                 </p>
                 <p className="text-xs text-gray-500 mt-1">JPG, PNG or PDF</p>
                 <input

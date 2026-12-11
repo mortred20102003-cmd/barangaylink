@@ -343,6 +343,7 @@ export default function VerificationsPage() {
                 const hasUploadedId = Boolean(
                   user.id_url || user.valid_id_url || user.government_id_url
                 )
+                const isResubmitted = Boolean(user.verified_at)
 
                 return (
                   <div
@@ -350,7 +351,7 @@ export default function VerificationsPage() {
                     className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm flex flex-col"
                   >
                     {/* Profile Header */}
-                    <div className="flex justify-between items-start mb-4">
+                    <div className="flex justify-between items-start mb-4 gap-2">
                       <div className="flex items-center gap-3">
                         <div className="w-10 h-10 bg-yellow-100 text-yellow-700 rounded-full flex items-center justify-center font-bold">
                           {displayName !== 'Name not provided' ? (
@@ -364,15 +365,22 @@ export default function VerificationsPage() {
                           <p className="text-sm text-gray-500">{user.email}</p>
                         </div>
                       </div>
-                      <span
-                        className={`text-xs font-bold px-2.5 py-1 rounded-full ${
-                          hasUploadedId
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-800'
-                        }`}
-                      >
-                        {hasUploadedId ? 'ID Attached' : 'No ID File'}
-                      </span>
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        {isResubmitted && (
+                          <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-blue-100 text-blue-800">
+                            Resubmitted
+                          </span>
+                        )}
+                        <span
+                          className={`text-xs font-bold px-2.5 py-1 rounded-full ${
+                            hasUploadedId
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {hasUploadedId ? 'ID Attached' : 'No ID File'}
+                        </span>
+                      </div>
                     </div>
 
                     {/* Basic Info */}
@@ -387,7 +395,7 @@ export default function VerificationsPage() {
                       </p>
                       <p>
                         <span className="font-semibold text-gray-800">Contact:</span>{' '}
-                        {user.contact_number || user.phone || 'N/A'}
+                        {user.contact || user.contact_number || user.phone || 'N/A'}
                       </p>
                     </div>
 

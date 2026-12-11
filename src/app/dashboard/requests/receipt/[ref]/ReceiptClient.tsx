@@ -4,7 +4,16 @@ import { useState, useEffect } from 'react'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
-import { CheckCircle2, Printer, ArrowLeft, ShieldCheck, Clock, AlertCircle } from 'lucide-react'
+import { getSafeUser } from '@/lib/getSafeUser'
+import {
+  CheckCircle2,
+  Printer,
+  ArrowLeft,
+  ShieldCheck,
+  Clock,
+  AlertCircle,
+  WifiOff,
+} from 'lucide-react'
 
 interface ReceiptRequestItem {
   id: string
@@ -34,31 +43,70 @@ export default function ReceiptClient({ referenceNumber }: { referenceNumber: st
   const [items, setItems] = useState<ReceiptRequestItem[]>([])
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [isAdmin, setIsAdmin] = useState(false)
+  const [isOffline, setIsOffline] = useState(false)
+  const [qrFailed, setQrFailed] = useState(false)
 
   useEffect(() => {
+    const offlineNow = typeof navigator !== 'undefined' ? !navigator.onLine : false
+    setIsOffline(offlineNow)
+
     const refsParam = searchParams.get('refs')
     const referenceNumbers = refsParam
-      ? refsParam.split(',').map((r) => decodeURIComponent(r.trim())).filter(Boolean)
+      ? refsParam
+          .split(',')
+          .map((r) => decodeURIComponent(r.trim()))
+          .filter(Boolean)
       : [decodeURIComponent(referenceNumber)]
 
+    const cacheKey = `lamion_receipt_${referenceNumbers.join('_')}`
+
     const checkRoleAndLoadReceipt = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
+      // 1. Check cached role & cached receipt first for instant / offline rendering
+      const cachedRole = (
+        localStorage.getItem('userRole') ||
+        localStorage.getItem('user_role') ||
+        localStorage.getItem('role') ||
+        ''
+      ).toLowerCase()
+
+      if (
+        cachedRole.includes('captain') ||
+        cachedRole.includes('treasurer') ||
+        cachedRole.includes('secretary') ||
+        cachedRole.includes('staff') ||
+        cachedRole.includes('admin')
+      ) {
+        setIsAdmin(true)
+      }
+
+      try {
+        const cachedReceipt = localStorage.getItem(cacheKey)
+        if (cachedReceipt) {
+          const parsed = JSON.parse(cachedReceipt)
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setItems(parsed)
+          }
+        }
+      } catch {
+        // Ignore corrupt cache
+      }
+
+      if (offlineNow) {
+        setLoading(false)
+        return
+      }
+
+      // 2. Verify session safely without throwing offline errors
+      const { user } = await getSafeUser()
 
       if (user) {
         const { data: profile } = await supabase
           .from('profiles')
           .select('role')
           .eq('id', user.id)
-          .single()
+          .maybeSingle()
 
-        const role = (
-          profile?.role ||
-          localStorage.getItem('user_role') ||
-          localStorage.getItem('role') ||
-          ''
-        ).toLowerCase()
+        const role = (profile?.role || cachedRole).toLowerCase()
 
         if (
           user.email?.toLowerCase() === 'mchaeldeleon@gmail.com' ||
@@ -72,17 +120,21 @@ export default function ReceiptClient({ referenceNumber }: { referenceNumber: st
         }
       }
 
+      // 3. Fetch latest receipt records from Supabase
       const { data, error } = await supabase
         .from('document_requests')
         .select('*')
         .in('reference_number', referenceNumbers)
 
       if (error) {
-        setErrorMsg(error.message)
+        if (items.length === 0) setErrorMsg(error.message)
       } else if (!data || data.length === 0) {
         setErrorMsg('No matching document request found for this receipt reference.')
       } else {
         setItems(data as ReceiptRequestItem[])
+        try {
+          localStorage.setItem(cacheKey, JSON.stringify(data))
+        } catch {}
       }
 
       setLoading(false)
@@ -103,7 +155,11 @@ export default function ReceiptClient({ referenceNumber }: { referenceNumber: st
       <div className="max-w-lg mx-auto my-12 bg-white p-8 rounded-2xl border border-gray-200 text-center space-y-4">
         <AlertCircle className="w-10 h-10 text-red-500 mx-auto" />
         <h1 className="text-lg font-bold text-gray-900">Receipt Unavailable</h1>
-        <p className="text-sm text-gray-500">{errorMsg || 'Unable to load receipt details.'}</p>
+        <p className="text-sm text-gray-500">
+          {isOffline
+            ? 'This receipt has not been cached for offline viewing yet. Please reconnect and open it once.'
+            : errorMsg || 'Unable to load receipt details.'}
+        </p>
         <Link
           href={backHref}
           className="inline-flex items-center gap-2 px-4 py-2 bg-[#0A3A2A] text-white rounded-xl text-sm font-semibold hover:bg-[#155A43]"
@@ -137,6 +193,15 @@ export default function ReceiptClient({ referenceNumber }: { referenceNumber: st
 
   return (
     <div className="max-w-xl mx-auto space-y-6 pb-16">
+      {isOffline && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-4 py-2.5 flex items-center gap-2 text-xs print:hidden">
+          <WifiOff className="w-4 h-4 text-amber-600 shrink-0" />
+          <span>
+            <strong>Offline Mode:</strong> Viewing cached E-Receipt copy.
+          </span>
+        </div>
+      )}
+
       <div className="flex justify-between items-center print:hidden">
         <Link
           href={backHref}
@@ -252,19 +317,30 @@ export default function ReceiptClient({ referenceNumber }: { referenceNumber: st
           </div>
 
           <div className="bg-[#E8F5F1] rounded-xl p-4 flex flex-col sm:flex-row items-center gap-4 border border-[#0A3A2A]/15">
-            <img
-              src={qrCodeUrl}
-              alt="E-Receipt QR Code"
-              className="w-28 h-28 bg-white p-1.5 rounded-lg border border-gray-200 shrink-0"
-            />
+            {!qrFailed && !isOffline ? (
+              <img
+                src={qrCodeUrl}
+                alt="E-Receipt QR Code"
+                onError={() => setQrFailed(true)}
+                className="w-28 h-28 bg-white p-1.5 rounded-lg border border-gray-200 shrink-0"
+              />
+            ) : (
+              <div className="w-28 h-28 bg-white p-2 rounded-lg border border-gray-200 shrink-0 flex flex-col items-center justify-center text-center">
+                <ShieldCheck className="w-7 h-7 text-[#0A3A2A] mb-1" />
+                <span className="text-[10px] font-mono font-bold text-gray-800 break-all">
+                  {decodedRef}
+                </span>
+              </div>
+            )}
             <div className="text-center sm:text-left space-y-1">
               <p className="text-xs font-bold text-[#0A3A2A] uppercase flex items-center justify-center sm:justify-start gap-1">
-                <ShieldCheck className="w-4 h-4" /> Scan to Verify E-Receipt
+                <ShieldCheck className="w-4 h-4" /> Scan or Verify E-Receipt
               </p>
               <p className="text-xs text-gray-600">
-                Present this QR code at the Barangay Lamion Treasury or Releasing Counter to
-                confirm payment and claim your document.
+                Present this QR code or reference number at the Barangay Lamion Treasury or
+                Releasing Counter to confirm payment and claim your document.
               </p>
+              <p className="text-[11px] font-mono text-[#0A3A2A] break-all">{verifyUrl}</p>
             </div>
           </div>
         </div>

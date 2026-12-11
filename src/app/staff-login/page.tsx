@@ -6,6 +6,15 @@ import { supabase } from '../../lib/supabase'
 import Link from 'next/link'
 import { Shield, Mail, Eye, EyeOff } from 'lucide-react'
 
+const AUTHORIZED_ROLES = [
+  'staff',
+  'secretary',
+  'treasurer',
+  'captain',
+  'admin',
+  'super_admin',
+]
+
 export default function StaffLoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -19,7 +28,7 @@ export default function StaffLoginPage() {
     setLoading(true)
     setError(null)
 
-    // 1. Try to log in with Supabase
+    // 1. Authenticate with Supabase
     const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
       email,
       password,
@@ -31,41 +40,41 @@ export default function StaffLoginPage() {
       return
     }
 
-    // 2. SECURITY CHECK: Verify if this user is authorized staff
+    // 2. Fetch the user's role from profiles
     const { data: profile, error: profileError } = await supabase
       .from('profiles')
       .select('role')
       .eq('id', authData.user.id)
-      .single()
+      .maybeSingle()
 
     if (profileError) {
+      await supabase.auth.signOut()
       setError('Database Error: ' + profileError.message)
       setLoading(false)
       return
     }
 
-    const authorizedRoles = [
-      'staff',
-      'secretary',
-      'treasurer',
-      'captain',
-      'admin',
-      'super_admin',
-    ]
+    const role =
+      authData.user.email?.toLowerCase() === 'mchaeldeleon@gmail.com'
+        ? 'super_admin'
+        : (profile?.role || 'resident').toLowerCase().trim()
 
-    const role = (profile?.role || '').toLowerCase().trim()
-
-    if (!authorizedRoles.includes(role)) {
+    // 3. SECURITY CHECK: Block non-staff accounts
+    if (!AUTHORIZED_ROLES.includes(role)) {
       await supabase.auth.signOut()
-      setError(`Access Denied. Your role is: ${role || 'resident'}`)
+      localStorage.removeItem('user_role')
+      localStorage.removeItem('userRole')
+      localStorage.removeItem('userEmail')
+      setError(`Access Denied. Your role is: ${role}. Please use the Resident Login page.`)
       setLoading(false)
       return
     }
 
     localStorage.setItem('user_role', role)
     localStorage.setItem('userRole', role)
+    localStorage.setItem('userEmail', authData.user.email || '')
 
-    // 3. Redirect based on staff role
+    // 4. Redirect based on staff role
     if (role === 'treasurer') {
       router.push('/dashboard/admin/payments')
     } else {
@@ -75,7 +84,7 @@ export default function StaffLoginPage() {
 
   return (
     <div className="relative flex min-h-screen items-center justify-center bg-[#F3F4F6] overflow-hidden font-sans">
-      {/* Different Background Colors to indicate Staff Portal */}
+      {/* Background Floating Circles */}
       <div className="absolute top-[-10%] left-[-10%] w-[30rem] h-[30rem] bg-[#0A3A2A] opacity-10 rounded-full blur-3xl"></div>
       <div className="absolute bottom-[-10%] right-[-10%] w-[25rem] h-[25rem] bg-[#0A3A2A] opacity-10 rounded-full blur-2xl"></div>
 
@@ -93,7 +102,7 @@ export default function StaffLoginPage() {
         </div>
 
         {error && (
-          <div className="bg-red-50 text-red-500 p-3 rounded-xl mb-6 text-sm text-center font-medium">
+          <div className="bg-red-50 border border-red-200 text-red-600 p-3.5 rounded-xl mb-6 text-sm text-center font-medium">
             {error}
           </div>
         )}
