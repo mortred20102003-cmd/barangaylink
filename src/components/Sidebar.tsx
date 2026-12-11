@@ -164,6 +164,9 @@ export default function Sidebar() {
         },
       ]
     : [
+        { name: 'Households', href: '/dashboard/admin/households', icon: Home },
+        { name: 'Reports', href: '/dashboard/admin/reports', icon: BarChart3 },
+        { name: 'Audit Trail', href: '/dashboard/admin/audit-trail', icon: History },
         { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
         { name: 'My Requests', href: '/dashboard/requests', icon: FileText },
         { name: 'Announcements', href: '/dashboard/announcements', icon: Megaphone },
