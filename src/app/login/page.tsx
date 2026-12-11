@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '../../lib/supabase'
 import Link from 'next/link'
-import { Lock, Mail, Eye, EyeOff } from 'lucide-react'
+import { Lock, Mail, Eye, EyeOff, CheckCircle2, X } from 'lucide-react'
 
 const STAFF_ROLES = ['super_admin', 'admin', 'captain', 'secretary', 'staff', 'treasurer']
 
@@ -14,6 +14,16 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  // Forgot Password modal state
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false)
+  const [resetEmail, setResetEmail] = useState('')
+  const [sendingReset, setSendingReset] = useState(false)
+  const [resetFeedback, setResetFeedback] = useState<{
+    type: 'success' | 'error'
+    message: string
+  } | null>(null)
+
   const router = useRouter()
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -71,6 +81,38 @@ export default function LoginPage() {
     localStorage.setItem('userEmail', authData.user.email || '')
 
     router.push('/dashboard')
+  }
+
+  const openResetModal = () => {
+    setResetEmail(email)
+    setResetFeedback(null)
+    setIsResetModalOpen(true)
+  }
+
+  const handleSendResetLink = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!resetEmail.trim()) return
+
+    setSendingReset(true)
+    setResetFeedback(null)
+
+    const { error: resetError } = await supabase.auth.resetPasswordForEmail(
+      resetEmail.trim(),
+      {
+        redirectTo: `${window.location.origin}/reset-password`,
+      }
+    )
+
+    if (resetError) {
+      setResetFeedback({ type: 'error', message: resetError.message })
+    } else {
+      setResetFeedback({
+        type: 'success',
+        message: `Password reset link sent to ${resetEmail.trim()}. Check your inbox (and spam folder).`,
+      })
+    }
+
+    setSendingReset(false)
   }
 
   return (
@@ -141,9 +183,13 @@ export default function LoginPage() {
               <input type="checkbox" className="rounded text-[#0A3A2A] focus:ring-[#0A3A2A]" />
               Remember me
             </label>
-            <Link href="#" className="text-[#0A3A2A] font-semibold hover:underline">
+            <button
+              type="button"
+              onClick={openResetModal}
+              className="text-[#0A3A2A] font-semibold hover:underline"
+            >
               Forgot Password?
-            </Link>
+            </button>
           </div>
 
           {/* Login Button */}
@@ -175,6 +221,74 @@ export default function LoginPage() {
           </div>
         </div>
       </div>
+
+      {/* Forgot Password Modal */}
+      {isResetModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-md rounded-3xl p-6 sm:p-8 shadow-2xl border border-gray-100 relative space-y-5">
+            <button
+              type="button"
+              onClick={() => setIsResetModalOpen(false)}
+              className="absolute top-4 right-4 text-gray-400 hover:text-gray-700 p-1 rounded-lg"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div>
+              <h3 className="text-xl font-extrabold text-[#0A3A2A]">Reset Password</h3>
+              <p className="text-sm text-gray-500 mt-1">
+                Enter your registered email address and we will send you a password recovery link.
+              </p>
+            </div>
+
+            {resetFeedback && (
+              <div
+                className={`p-3.5 rounded-xl text-sm font-medium flex items-start gap-2 ${
+                  resetFeedback.type === 'success'
+                    ? 'bg-[#DCFCE7] text-green-800 border border-green-200'
+                    : 'bg-red-50 text-red-700 border border-red-200'
+                }`}
+              >
+                {resetFeedback.type === 'success' && (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
+                <span>{resetFeedback.message}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSendResetLink} className="space-y-4">
+              <div className="relative">
+                <Mail className="absolute left-4 top-3.5 w-5 h-5 text-gray-400" />
+                <input
+                  type="email"
+                  required
+                  value={resetEmail}
+                  onChange={(e) => setResetEmail(e.target.value)}
+                  placeholder="Enter your email address"
+                  className="w-full pl-12 pr-4 py-3 bg-gray-50 border border-gray-200 text-gray-900 rounded-2xl focus:outline-none focus:ring-2 focus:ring-[#0A3A2A]"
+                />
+              </div>
+
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setIsResetModalOpen(false)}
+                  className="flex-1 py-3 rounded-2xl border border-gray-200 text-gray-600 font-semibold hover:bg-gray-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={sendingReset}
+                  className="flex-1 py-3 rounded-2xl bg-[#0A3A2A] text-white font-bold hover:bg-[#155A43] disabled:opacity-50"
+                >
+                  {sendingReset ? 'Sending...' : 'Send Reset Link'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
