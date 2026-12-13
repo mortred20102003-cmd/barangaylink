@@ -24,7 +24,13 @@ interface Thread {
 }
 
 // Only Captain (super_admin/captain) and Secretary handle resident support messages
-const CHAT_HANDLER_ROLES = ['super_admin', 'captain', 'secretary', 'barangay captain', 'barangay secretary']
+const CHAT_HANDLER_ROLES = [
+  'super_admin',
+  'captain',
+  'secretary',
+  'barangay captain',
+  'barangay secretary',
+]
 
 export default function MessagesPage() {
   const [userId, setUserId] = useState<string | null>(null)
@@ -133,7 +139,7 @@ export default function MessagesPage() {
           .filter(
             (p) =>
               CHAT_HANDLER_ROLES.includes((p.role || '').toLowerCase()) ||
-              p.email === 'mchaeldeleon@gmail.com'
+              p.email?.toLowerCase() === 'mchaeldeleon@gmail.com'
           )
           .map((p) => p.id)
       )
@@ -193,11 +199,10 @@ export default function MessagesPage() {
       const myId = user.id
       setUserId(myId)
 
-      // Restore cached role immediately
       const storedRole =
         typeof window !== 'undefined' ? localStorage.getItem('userRole') : null
       let resolvedRole =
-        user.email === 'mchaeldeleon@gmail.com'
+        user.email?.toLowerCase() === 'mchaeldeleon@gmail.com'
           ? 'super_admin'
           : storedRole || 'resident'
 
@@ -229,7 +234,7 @@ export default function MessagesPage() {
           .maybeSingle()
 
         resolvedRole =
-          user.email === 'mchaeldeleon@gmail.com'
+          user.email?.toLowerCase() === 'mchaeldeleon@gmail.com'
             ? 'super_admin'
             : myProfile?.role || storedRole || 'resident'
 
@@ -241,21 +246,9 @@ export default function MessagesPage() {
         if (handlerFlag) {
           await fetchResidentThreads()
         } else {
-          let { data: admin } = await supabase
-            .from('profiles')
-            .select('id, fullname, email')
-            .eq('email', 'mchaeldeleon@gmail.com')
-            .maybeSingle()
-
-          if (!admin) {
-            const { data: fallbackAdmin } = await supabase
-              .from('profiles')
-              .select('id, fullname, email')
-              .in('role', ['captain', 'super_admin', 'secretary'])
-              .limit(1)
-              .maybeSingle()
-            admin = fallbackAdmin
-          }
+          // Resolve Barangay Captain / Secretary via SECURITY DEFINER RPC (works under RLS)
+          const { data: supportRows } = await supabase.rpc('get_barangay_support_contact')
+          const admin = Array.isArray(supportRows) ? supportRows[0] : supportRows
 
           if (admin) {
             const residentThread: Thread = {

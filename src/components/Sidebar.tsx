@@ -50,14 +50,12 @@ export default function Sidebar() {
 
   useEffect(() => {
     const checkUser = async () => {
-      // 1. Read persisted session from localStorage first (works even offline)
       const {
         data: { session },
       } = await supabase.auth.getSession()
 
       let activeUser = session?.user || null
 
-      // 2. If online, verify live user session as well
       if (!activeUser && (typeof navigator === 'undefined' || navigator.onLine)) {
         const {
           data: { user },
@@ -70,7 +68,6 @@ export default function Sidebar() {
         setEmail(userEmail)
         if (userEmail) localStorage.setItem('userEmail', userEmail)
 
-        // Restore cached role & avatar immediately for instant/offline render
         const storedRole =
           localStorage.getItem('userRole') || localStorage.getItem('user_role')
         if (storedRole) {
@@ -88,7 +85,6 @@ export default function Sidebar() {
           localStorage.setItem('user_role', 'super_admin')
         }
 
-        // 3. Refresh from Supabase if online
         if (typeof navigator === 'undefined' || navigator.onLine) {
           const { data } = await supabase
             .from('profiles')
@@ -119,7 +115,6 @@ export default function Sidebar() {
     checkUser()
   }, [])
 
-  // Listen for live avatar uploads/removals from Profile pages
   useEffect(() => {
     const handleAvatarUpdate = (e: Event) => {
       const customEvent = e as CustomEvent<string | null>
@@ -132,9 +127,7 @@ export default function Sidebar() {
   const handleLogout = async () => {
     try {
       await supabase.auth.signOut()
-    } catch {
-      // Allow local logout even if offline
-    }
+    } catch {}
     localStorage.removeItem('userRole')
     localStorage.removeItem('user_role')
     localStorage.removeItem('userEmail')
@@ -164,10 +157,8 @@ export default function Sidebar() {
         },
       ]
     : [
-        { name: 'Households', href: '/dashboard/admin/households', icon: Home },
-        { name: 'Reports', href: '/dashboard/admin/reports', icon: BarChart3 },
-        { name: 'Audit Trail', href: '/dashboard/admin/audit-trail', icon: History },
         { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
+        { name: 'My Household', href: '/dashboard/household', icon: Home },
         { name: 'My Requests', href: '/dashboard/requests', icon: FileText },
         { name: 'Announcements', href: '/dashboard/announcements', icon: Megaphone },
         { name: 'Messages', href: '/dashboard/messages', icon: MessageSquare },

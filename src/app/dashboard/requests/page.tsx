@@ -6,14 +6,14 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 import PaymentModal from '@/components/PaymentModal'
+import DocumentTimeline from '@/components/DocumentTimeline'
 import {
   Plus,
-  Check,
   CreditCard,
   Receipt,
   CheckCircle2,
   Clock,
-  AlertCircle,
+  ShieldAlert,
 } from 'lucide-react'
 
 interface RequestItem {
@@ -22,12 +22,14 @@ interface RequestItem {
   document_type: string
   purpose?: string
   status: string
-  fee?: number
+  fee?: number | null
   payment_status?: string
   payment_method?: string
   or_number?: string
   remarks?: string
+  rejection_reason?: string
   created_at?: string
+  updated_at?: string
   date_requested?: string
   date?: string
 }
@@ -40,71 +42,84 @@ const FEE_MAP: Record<string, number> = {
   'Barangay ID': 100,
 }
 
-const STEPS = ['Pending', 'Approved', 'Ready for Pickup', 'Released']
+const getRequestFee = (req: RequestItem): number => {
+  const mappedFee = FEE_MAP[req.document_type]
+  const dbFee = req.fee !== null && req.fee !== undefined ? Number(req.fee) : null
+  if (dbFee !== null && dbFee > 0) return dbFee
+  if (mappedFee !== undefined) return mappedFee
+  return dbFee ?? 50
+}
 
 export default function MyRequestsPage() {
   const router = useRouter()
   const [requests, setRequests] = useState<RequestItem[]>([])
   const [loading, setLoading] = useState(true)
+  const [isVerified, setIsVerified] = useState<boolean | null>(null)
   const [payingRequests, setPayingRequests] = useState<RequestItem[]>([])
 
   const fetchRequests = useCallback(async () => {
     const { user, isOffline } = await getSafeUser()
-if (!user) {
-  setLoading(false)
-  return
-}
-
-const cached = localStorage.getItem(`lamion_requests_cache_${user.id}`)
-if (cached) {
-  try {
-    setRequests(JSON.parse(cached))
-  } catch {}
-}
-
-if (isOffline) {
-  setLoading(false)
-  return
-}
-
-try {
-  const { data, error } = await supabase
-    .from('document_requests')
-    .select('*')
-    .eq('user_id', user.id)
-    .order('date_requested', { ascending: false })
-
-  if (!error && data) {
-    setRequests(data)
-    localStorage.setItem(`lamion_requests_cache_${user.id}`, JSON.stringify(data))
-  }
-} catch {
-  // Keep cached requests on network error
-}
-setLoading(false)
-
-    let { data, error } = await supabase
-      .from('document_requests')
-      .select('*')
-      .eq('user_id', user.id)
-
-    if (error || !data || data.length === 0) {
-      const fallback = await supabase
-        .from('document_requests')
-        .select('*')
-        .eq('email', user.email || '')
-      if (fallback.data && fallback.data.length > 0) {
-        data = fallback.data
-      }
+    if (!user) {
+      setLoading(false)
+      return
     }
 
-    if (data) {
-      const sorted = [...data].sort((a: any, b: any) => {
-        const dateA = new Date(a.created_at || a.date_requested || a.date || 0).getTime()
-        const dateB = new Date(b.created_at || b.date_requested || b.date || 0).getTime()
-        return dateB - dateA
-      })
-      setRequests(sorted as RequestItem[])
+    const cachedVerified = localStorage.getItem(`lamion_verified_${user.id}`)
+    if (cachedVerified !== null) {
+      setIsVerified(cachedVerified === 'true')
+    }
+
+    const cached = localStorage.getItem(`lamion_requests_cache_${user.id}`)
+    if (cached) {
+      try {
+        setRequests(JSON.parse(cached))
+      } catch {}
+    }
+
+    if (isOffline) {
+      setLoading(false)
+      return
+    }
+
+    try {
+      const { data: prof } = await supabase
+        .from('profiles')
+        .select('verification_status')
+        .eq('id', user.id)
+        .maybeSingle()
+
+      const verified = ['verified', 'approved'].includes(
+        (prof?.verification_status || '').toLowerCase().trim()
+      )
+      setIsVerified(verified)
+      localStorage.setItem(`lamion_verified_${user.id}`, String(verified))
+
+      let { data, error } = await supabase
+        .from('document_requests')
+        .select('*')
+        .eq('user_id', user.id)
+
+      if (error || !data || data.length === 0) {
+        const fallback = await supabase
+          .from('document_requests')
+          .select('*')
+          .eq('email', user.email || '')
+        if (fallback.data && fallback.data.length > 0) {
+          data = fallback.data
+        }
+      }
+
+      if (data) {
+        const sorted = [...data].sort((a: any, b: any) => {
+          const dateA = new Date(a.created_at || a.date_requested || a.date || 0).getTime()
+          const dateB = new Date(b.created_at || b.date_requested || b.date || 0).getTime()
+          return dateB - dateA
+        })
+        setRequests(sorted as RequestItem[])
+        localStorage.setItem(`lamion_requests_cache_${user.id}`, JSON.stringify(sorted))
+      }
+    } catch {
+      // Keep cached requests on network error
     }
 
     setLoading(false)
@@ -115,7 +130,7 @@ setLoading(false)
   }, [fetchRequests])
 
   const unpaidPayable = requests.filter((r) => {
-    const amount = Number(r.fee ?? FEE_MAP[r.document_type] ?? 50)
+    const amount = getRequestFee(r)
     return amount > 0 && r.payment_status !== 'Paid' && r.status !== 'Rejected'
   })
 
@@ -143,44 +158,81 @@ setLoading(false)
               <CreditCard className="w-4 h-4" /> Pay All Unpaid ({unpaidPayable.length})
             </button>
           )}
-          <Link
-            href="/dashboard/requests/new"
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#0A3A2A] text-white rounded-xl text-sm font-bold hover:bg-[#155A43] transition shadow-xs"
-          >
-            <Plus className="w-4 h-4" /> New Request
-          </Link>
+
+          {isVerified === false ? (
+            <span
+              title="Account verification required before requesting documents"
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-gray-200 text-gray-500 rounded-xl text-sm font-bold cursor-not-allowed"
+            >
+              <Plus className="w-4 h-4" /> New Request (Verification Required)
+            </span>
+          ) : (
+            <Link
+              href="/dashboard/requests/new"
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#0A3A2A] text-white rounded-xl text-sm font-bold hover:bg-[#155A43] transition shadow-xs"
+            >
+              <Plus className="w-4 h-4" /> New Request
+            </Link>
+          )}
         </div>
       </div>
+
+      {/* Unverified Resident Notice */}
+      {isVerified === false && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3 text-xs text-amber-900">
+            <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-bold text-sm">Account Verification Required</p>
+              <p>
+                You must complete your resident profile, upload a Valid ID, and be verified by
+                Barangay Lamion officials before requesting official documents.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/dashboard/profile"
+            className="shrink-0 px-4 py-2 bg-[#0A3A2A] text-white rounded-xl text-xs font-bold hover:bg-[#155A43] transition text-center"
+          >
+            Complete Profile &amp; Upload ID
+          </Link>
+        </div>
+      )}
 
       {/* Request Cards */}
       {requests.length === 0 ? (
         <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center space-y-3">
           <p className="text-gray-600 font-medium">No document requests yet.</p>
-          <Link
-            href="/dashboard/requests/new"
-            className="inline-flex items-center gap-2 px-4 py-2 bg-[#0A3A2A] text-white rounded-xl text-sm font-semibold hover:bg-[#155A43]"
-          >
-            <Plus className="w-4 h-4" /> Create Request
-          </Link>
+          {isVerified === false ? (
+            <Link
+              href="/dashboard/profile"
+              className="inline-flex items-center gap-2 px-4 py-2 bg-amber-600 text-white rounded-xl text-sm font-semibold hover:bg-amber-700"
+            >
+              Verify Account First
+            </Link>
+          ) : (
+            <Link
+              href="/dashboard/requests/new"
+              className="inline-flex items-center gap-2 px-4 py-2 bg-[#0A3A2A] text-white rounded-xl text-sm font-semibold hover:bg-[#155A43]"
+            >
+              <Plus className="w-4 h-4" /> Create Request
+            </Link>
+          )}
         </div>
       ) : (
         <div className="space-y-4">
           {requests.map((req) => {
-            const amount = Number(req.fee ?? FEE_MAP[req.document_type] ?? 50)
+            const amount = getRequestFee(req)
             const isPaid = req.payment_status === 'Paid'
             const isFree = amount === 0 || req.payment_status === 'Waived'
             const isRejected = req.status === 'Rejected'
             const canPay = !isPaid && !isFree && !isRejected
             const rawDate = req.created_at || req.date_requested || req.date
 
-            const currentStepIdx = STEPS.findIndex(
-              (s) => s.toLowerCase() === (req.status || 'Pending').toLowerCase()
-            )
-
             return (
               <div
                 key={req.id}
-                className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs space-y-5"
+                className="bg-white rounded-2xl border border-gray-200 p-6 shadow-xs space-y-4"
               >
                 {/* Top Row: Title, Ref, Fee, Status & Payment Button */}
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
@@ -258,53 +310,13 @@ setLoading(false)
                   </div>
                 </div>
 
-                {/* Progress Stepper or Rejection Banner */}
-                {isRejected ? (
-                  <div className="bg-red-50 border border-red-200 rounded-xl p-3.5 flex items-start gap-2.5 text-red-800">
-                    <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-red-600" />
-                    <div className="text-xs">
-                      <p className="font-bold uppercase tracking-wide">Reason for Rejection</p>
-                      <p className="mt-0.5 text-red-700">
-                        {req.remarks || 'Please review your requirements and submit a new request.'}
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="pt-2">
-                    <div className="flex items-center justify-between relative">
-                      {STEPS.map((step, idx) => {
-                        const completed = currentStepIdx >= idx
-                        return (
-                          <div key={step} className="flex-1 flex flex-col items-center relative">
-                            {idx > 0 && (
-                              <div
-                                className={`absolute top-3.5 right-1/2 w-full h-0.5 -z-0 ${
-                                  currentStepIdx >= idx ? 'bg-[#0A3A2A]' : 'bg-gray-200'
-                                }`}
-                              />
-                            )}
-                            <div
-                              className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold z-10 border-2 ${
-                                completed
-                                  ? 'bg-[#0A3A2A] border-[#0A3A2A] text-white'
-                                  : 'bg-white border-gray-300 text-gray-400'
-                              }`}
-                            >
-                              {completed ? <Check className="w-3.5 h-3.5" /> : idx + 1}
-                            </div>
-                            <span
-                              className={`text-[11px] mt-1.5 font-medium text-center ${
-                                completed ? 'text-gray-900 font-semibold' : 'text-gray-400'
-                              }`}
-                            >
-                              {step}
-                            </span>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )}
+                {/* Document Processing Timeline */}
+                <DocumentTimeline
+                  status={req.status}
+                  dateRequested={rawDate}
+                  updatedAt={req.updated_at}
+                  remarks={req.remarks || req.rejection_reason}
+                />
               </div>
             )
           })}
@@ -319,7 +331,7 @@ setLoading(false)
           id: r.id,
           reference_number: r.reference_number,
           document_type: r.document_type,
-          fee: r.fee,
+          fee: getRequestFee(r),
         }))}
         onSuccess={(primaryRef, allRefs) => {
           setPayingRequests([])

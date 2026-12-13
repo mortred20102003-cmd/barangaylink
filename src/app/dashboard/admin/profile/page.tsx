@@ -24,7 +24,7 @@ const ROLE_LABELS: Record<string, string> = {
   admin: 'Barangay Administrator',
 }
 
-const CAPTAIN_DESIGNATIONS = ['Punong Barangay (Barangay Captain)']
+const CAPTAIN_TITLE = 'Punong Barangay (Barangay Captain)'
 
 const STAFF_DESIGNATIONS = [
   'Barangay Secretary',
@@ -61,10 +61,10 @@ export default function AdminProfilePage() {
     setTimeout(() => setToast(null), 3500)
   }
 
-  const isCaptainRole = role === 'super_admin' || role === 'captain'
-  const allowedDesignations = isCaptainRole
-    ? [...CAPTAIN_DESIGNATIONS, ...STAFF_DESIGNATIONS]
-    : STAFF_DESIGNATIONS
+  const isDedicatedCaptain =
+    role === 'super_admin' ||
+    role === 'captain' ||
+    email.toLowerCase() === 'mchaeldeleon@gmail.com'
 
   useEffect(() => {
     const fetchProfile = async () => {
@@ -91,14 +91,14 @@ export default function AdminProfilePage() {
           ? 'super_admin'
           : (data?.role || 'staff').toLowerCase().trim()
 
-      const captainAccount = normalizedRole === 'super_admin' || normalizedRole === 'captain'
-      const validList = captainAccount
-        ? [...CAPTAIN_DESIGNATIONS, ...STAFF_DESIGNATIONS]
-        : STAFF_DESIGNATIONS
+      const captainAccount =
+        normalizedRole === 'super_admin' ||
+        normalizedRole === 'captain' ||
+        user.email?.toLowerCase() === 'mchaeldeleon@gmail.com'
 
       const defaultTitle = captainAccount
-        ? 'Punong Barangay (Barangay Captain)'
-        : validList.includes(data?.occupation)
+        ? CAPTAIN_TITLE
+        : STAFF_DESIGNATIONS.includes(data?.occupation)
         ? data.occupation
         : 'Barangay Clerk / Administrative Staff'
 
@@ -110,7 +110,11 @@ export default function AdminProfilePage() {
           fullname: data.fullname || data.full_name || '',
           contact: data.contact || data.contact_number || '',
           address: data.address || 'Barangay Lamion, Bongao, Tawi-Tawi',
-          position_title: validList.includes(data.occupation) ? data.occupation : defaultTitle,
+          position_title: captainAccount
+            ? CAPTAIN_TITLE
+            : STAFF_DESIGNATIONS.includes(data.occupation)
+            ? data.occupation
+            : defaultTitle,
         })
       }
 
@@ -126,16 +130,24 @@ export default function AdminProfilePage() {
 
     const cleanName = formData.fullname.trim()
     if (cleanName.length < 2 || /[0-9_]/.test(cleanName)) {
-      showToast('error', 'Please enter a valid official name (letters and spaces only, no numbers or underscores).')
+      showToast(
+        'error',
+        'Please enter a valid official name (letters and spaces only, no numbers or underscores).'
+      )
       return
     }
 
     if (formData.contact && !PH_MOBILE_REGEX.test(formData.contact)) {
-      showToast('error', 'Contact Number must be an 11-digit Philippine mobile number starting with 09.')
+      showToast(
+        'error',
+        'Contact Number must be an 11-digit Philippine mobile number starting with 09.'
+      )
       return
     }
 
-    if (!allowedDesignations.includes(formData.position_title)) {
+    const finalDesignation = isDedicatedCaptain ? CAPTAIN_TITLE : formData.position_title
+
+    if (!isDedicatedCaptain && !STAFF_DESIGNATIONS.includes(finalDesignation)) {
       showToast('error', 'Please select a valid Official Designation authorized for your role.')
       return
     }
@@ -148,13 +160,14 @@ export default function AdminProfilePage() {
         fullname: cleanName,
         contact: formData.contact,
         address: formData.address.trim(),
-        occupation: formData.position_title,
+        occupation: finalDesignation,
       })
       .eq('id', userId)
 
     if (error) {
       showToast('error', 'Failed to save profile: ' + error.message)
     } else {
+      setFormData((prev) => ({ ...prev, position_title: finalDesignation }))
       showToast('success', 'Official profile updated successfully.')
     }
 
@@ -257,20 +270,37 @@ export default function AdminProfilePage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">
-                    Official Designation
+                  <label className="flex items-center justify-between text-xs font-bold text-gray-700 uppercase mb-1.5">
+                    <span>Official Designation</span>
+                    {isDedicatedCaptain && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">
+                        <Lock className="w-2.5 h-2.5" /> Locked in Supabase
+                      </span>
+                    )}
                   </label>
-                  <select
-                    value={formData.position_title}
-                    onChange={(e) => setFormData({ ...formData, position_title: e.target.value })}
-                    className="w-full px-3 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 bg-white focus:ring-2 focus:ring-[#0A3A2A] outline-none"
-                  >
-                    {allowedDesignations.map((title) => (
-                      <option key={title} value={title}>
-                        {title}
-                      </option>
-                    ))}
-                  </select>
+                  {isDedicatedCaptain ? (
+                    <input
+                      type="text"
+                      readOnly
+                      disabled
+                      value={CAPTAIN_TITLE}
+                      className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm font-semibold text-gray-700 bg-gray-100 cursor-not-allowed"
+                    />
+                  ) : (
+                    <select
+                      value={formData.position_title}
+                      onChange={(e) =>
+                        setFormData({ ...formData, position_title: e.target.value })
+                      }
+                      className="w-full px-3 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 bg-white focus:ring-2 focus:ring-[#0A3A2A] outline-none"
+                    >
+                      {STAFF_DESIGNATIONS.map((title) => (
+                        <option key={title} value={title}>
+                          {title}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
 
                 <div>

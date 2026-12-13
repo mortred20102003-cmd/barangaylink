@@ -25,41 +25,27 @@ export default function ChatWidget() {
       if (!user || isCancelled) return
       setCurrentUser(user)
 
-      // Check if current user is staff/admin (admins use /dashboard/admin/messages)
+      // Check if current user is staff/admin (admins use /dashboard/messages)
       const { data: myProfile } = await supabase
         .from('profiles')
         .select('role')
         .eq('id', user.id)
-        .single()
+        .maybeSingle()
 
       if (isCancelled) return
 
       const role = (myProfile?.role || '').toLowerCase()
       if (
         ['super_admin', 'captain', 'admin', 'staff', 'secretary'].includes(role) ||
-        user.email === 'mchaeldeleon@gmail.com'
+        user.email?.toLowerCase() === 'mchaeldeleon@gmail.com'
       ) {
         setIsAdminUser(true)
         return
       }
 
-      // Find the Captain or first available staff/admin
-  // Always route resident messages to the Barangay Captain first
-      let { data: admin } = await supabase
-        .from('profiles')
-        .select('id, fullname, email')
-        .eq('email', 'mchaeldeleon@gmail.com')
-        .maybeSingle()
-
-      if (!admin) {
-        const { data: fallbackAdmin } = await supabase
-          .from('profiles')
-          .select('id, fullname, email')
-          .in('role', ['captain', 'super_admin', 'admin', 'staff'])
-          .limit(1)
-          .maybeSingle()
-        admin = fallbackAdmin
-      }
+      // Resolve Barangay Captain / Secretary safely via SECURITY DEFINER RPC
+      const { data: supportRows } = await supabase.rpc('get_barangay_support_contact')
+      const admin = Array.isArray(supportRows) ? supportRows[0] : supportRows
 
       if (!admin || isCancelled) return
       setAdminId(admin.id)
@@ -68,9 +54,7 @@ export default function ChatWidget() {
       const { data } = await supabase
         .from('messages')
         .select('*')
-        .or(
-          `and(sender_id.eq.${user.id},receiver_id.eq.${admin.id}),and(sender_id.eq.${admin.id},receiver_id.eq.${user.id})`
-        )
+        .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`)
         .order('created_at', { ascending: true })
 
       if (isCancelled) return
@@ -82,7 +66,6 @@ export default function ChatWidget() {
         }
       }
 
-      // Use a unique channel topic per mount so React Strict Mode remounts never reuse a subscribed channel
       const topic = `chat_widget_${user.id}_${Date.now()}`
       channel = supabase
         .channel(topic)
@@ -92,8 +75,7 @@ export default function ChatWidget() {
           (payload: any) => {
             const msg = payload.new
             const belongsToThread =
-              (msg.sender_id === user.id && msg.receiver_id === admin!.id) ||
-              (msg.sender_id === admin!.id && msg.receiver_id === user.id)
+              msg.sender_id === user.id || msg.receiver_id === user.id
 
             if (!belongsToThread) return
 
@@ -219,7 +201,7 @@ export default function ChatWidget() {
               type="text"
               value={newMessage}
               onChange={(e) => setNewMessage(e.target.value)}
-              placeholder={adminId ? 'Type a message...' : 'Support unavailable'}
+              placeholder={adminId ? 'Type a message...' : 'Connecting to Barangay Support...'}
               disabled={!adminId}
               className="flex-1 px-3.5 py-2 bg-gray-50 border border-gray-300 rounded-full text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#0A3A2A]"
             />
