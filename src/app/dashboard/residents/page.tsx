@@ -51,6 +51,8 @@ function ResidentsContent() {
   const [isEditingResident, setIsEditingResident] = useState(false)
   const [savingEdit, setSavingEdit] = useState(false)
   const [residentRequests, setResidentRequests] = useState<any[]>([])
+  const [residentCorrections, setResidentCorrections] = useState<any[]>([])
+  const [verifierName, setVerifierName] = useState('')
 
   const [maxBirthDate, setMaxBirthDate] = useState('')
   const minBirthDate = '1900-01-01'
@@ -80,10 +82,13 @@ function ResidentsContent() {
     birthday: '',
     sex: '',
     civil_status: '',
+    occupation: '',
     address: '',
     purok: 'Purok 1',
     category: 'Regular Resident',
     household_number: '',
+    household_head: '',
+    household_members: 1,
     emergency_contact_name: '',
     emergency_contact_number: '',
     emergency_contact_relationship: '',
@@ -152,6 +157,7 @@ function ResidentsContent() {
   const handleViewResident = async (resident: any) => {
     setViewingResident(resident)
     setIsEditingResident(false)
+    setVerifierName('')
     setEditFormData({
       fullname: resident.fullname || resident.full_name || '',
       email: resident.email || '',
@@ -159,22 +165,45 @@ function ResidentsContent() {
       birthday: resident.birthday || '',
       sex: resident.sex || '',
       civil_status: resident.civil_status || '',
+      occupation: resident.occupation || '',
       address: resident.address || '',
       purok: resident.purok || 'Purok 1',
       category: resident.category || 'Regular Resident',
       household_number: resident.household_number || resident.household_id || '',
+      household_head: resident.household_head || '',
+      household_members: Number(resident.household_members) || 1,
       emergency_contact_name: resident.emergency_contact_name || '',
       emergency_contact_number: resident.emergency_contact_number || '',
       emergency_contact_relationship: resident.emergency_contact_relationship || '',
       verification_status: resident.verification_status || 'Pending',
     })
 
-    const { data } = await supabase
-      .from('document_requests')
-      .select('*')
-      .eq('user_id', resident.id)
-      .order('date_requested', { ascending: false })
-    if (data) setResidentRequests(data)
+    const [{ data: reqs }, { data: corrs }] = await Promise.all([
+      supabase
+        .from('document_requests')
+        .select('*')
+        .eq('user_id', resident.id)
+        .order('date_requested', { ascending: false }),
+      supabase
+        .from('correction_requests')
+        .select('*')
+        .eq('user_id', resident.id)
+        .order('created_at', { ascending: false }),
+    ])
+
+    setResidentRequests(reqs || [])
+    setResidentCorrections(corrs || [])
+
+    if (resident.verified_by) {
+      const { data: adminData } = await supabase
+        .from('profiles')
+        .select('fullname, email')
+        .eq('id', resident.verified_by)
+        .single()
+      if (adminData) {
+        setVerifierName(adminData.fullname || adminData.email || 'Barangay Staff')
+      }
+    }
   }
 
   const handleSaveResidentEdit = async (e: React.FormEvent) => {
@@ -206,16 +235,22 @@ function ResidentsContent() {
 
     setSavingEdit(true)
 
+    const hhValue = editFormData.household_number.trim()
+
     const updatedPayload = {
       fullname: editFormData.fullname.trim(),
       contact: editFormData.contact,
       birthday: editFormData.birthday || null,
       sex: editFormData.sex,
       civil_status: editFormData.civil_status,
+      occupation: editFormData.occupation.trim(),
       address: editFormData.address.trim(),
       purok: editFormData.purok,
       category: editFormData.category,
-      household_number: editFormData.household_number.trim(),
+      household_number: hhValue,
+      household_id: hhValue,
+      household_head: editFormData.household_head.trim(),
+      household_members: Math.max(1, Math.min(30, Number(editFormData.household_members) || 1)),
       emergency_contact_name: editFormData.emergency_contact_name.trim(),
       emergency_contact_number: editFormData.emergency_contact_number,
       emergency_contact_relationship: editFormData.emergency_contact_relationship,
@@ -282,6 +317,7 @@ function ResidentsContent() {
     }
 
     const fakeId = crypto.randomUUID()
+    const hhValue = formData.household_number.trim()
 
     const { error } = await supabase.from('profiles').insert({
       id: fakeId,
@@ -295,7 +331,8 @@ function ResidentsContent() {
       address: formData.address.trim(),
       purok: formData.purok,
       category: formData.category,
-      household_number: formData.household_number.trim(),
+      household_number: hhValue,
+      household_id: hhValue,
       emergency_contact_name: formData.emergency_contact_name.trim(),
       emergency_contact_number: formData.emergency_contact_number,
       emergency_contact_relationship: formData.emergency_contact_relationship,
@@ -335,8 +372,8 @@ function ResidentsContent() {
 
   const filtered = (accountTab === 'active' ? activeResidents : unconfirmedResidents).filter(
     (r) =>
-      r.fullname?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      r.email?.toLowerCase().includes(searchTerm.toLowerCase())
+      (r.fullname || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (r.email || '').toLowerCase().includes(searchTerm.toLowerCase())
   )
 
   if (loading) return <div className="p-8 text-center text-gray-500">Loading residents...</div>
@@ -442,7 +479,9 @@ function ResidentsContent() {
                     <tr key={r.id} className="border-b border-gray-100 hover:bg-gray-50">
                       <td className="px-6 py-4">
                         <p className="font-bold text-sm text-gray-900">{r.fullname || 'Unnamed'}</p>
-                        <p className="text-xs text-gray-500">{r.email}</p>
+                        <p className="text-xs text-gray-500">
+                          {r.email || 'Managed by Household Head'}
+                        </p>
                       </td>
                       <td className="px-6 py-4 text-sm text-gray-700">{r.purok || '-'}</td>
                       <td className="px-6 py-4">
@@ -854,6 +893,19 @@ function ResidentsContent() {
                   </div>
 
                   <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-gray-700 mb-1">Occupation</label>
+                    <input
+                      type="text"
+                      value={editFormData.occupation}
+                      onChange={(e) =>
+                        setEditFormData({ ...editFormData, occupation: e.target.value })
+                      }
+                      placeholder="e.g. Student, Teacher, Fisherman"
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-gray-900"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
                     <label className="block text-xs font-bold text-gray-700 mb-1">Address</label>
                     <input
                       type="text"
@@ -929,6 +981,42 @@ function ResidentsContent() {
                       <option value="Verified">Verified</option>
                       <option value="Rejected">Rejected</option>
                     </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                      Head of Household
+                    </label>
+                    <input
+                      type="text"
+                      value={editFormData.household_head}
+                      onChange={(e) =>
+                        setEditFormData({
+                          ...editFormData,
+                          household_head: e.target.value.replace(/[0-9]/g, ''),
+                        })
+                      }
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-gray-900"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                      Total Family Members
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={editFormData.household_members}
+                      onChange={(e) =>
+                        setEditFormData({
+                          ...editFormData,
+                          household_members: Math.max(1, Math.min(30, Number(e.target.value) || 1)),
+                        })
+                      }
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-gray-900"
+                    />
                   </div>
                 </div>
 
@@ -1006,14 +1094,26 @@ function ResidentsContent() {
               <div className="p-6 space-y-6">
                 {/* Profile Section */}
                 <div className="flex items-center gap-4">
-                  <div className="w-16 h-16 rounded-full bg-gray-100 border-2 border-[#0A3A2A] flex items-center justify-center text-xl font-bold text-[#0A3A2A]">
-                    {viewingResident.fullname?.charAt(0) || '?'}
-                  </div>
+                  {viewingResident.avatar_url ? (
+                    <img
+                      src={viewingResident.avatar_url}
+                      alt={viewingResident.fullname || 'Resident'}
+                      className="w-16 h-16 rounded-full object-cover border-2 border-[#0A3A2A]"
+                    />
+                  ) : (
+                    <div className="w-16 h-16 rounded-full bg-gray-100 border-2 border-[#0A3A2A] flex items-center justify-center text-xl font-bold text-[#0A3A2A]">
+                      {(viewingResident.fullname || viewingResident.full_name || '?')
+                        .charAt(0)
+                        .toUpperCase()}
+                    </div>
+                  )}
                   <div>
                     <h3 className="text-xl font-bold text-gray-900">
-                      {viewingResident.fullname || 'Unnamed'}
+                      {viewingResident.fullname || viewingResident.full_name || 'Unnamed'}
                     </h3>
-                    <p className="text-sm text-gray-500">{viewingResident.email}</p>
+                    <p className="text-sm text-gray-500">
+                      {viewingResident.email || 'Managed by Household Head (no login email)'}
+                    </p>
                     <p className="text-xs font-mono text-gray-400 mt-1">
                       ID: {viewingResident.id.slice(0, 8).toUpperCase()}
                     </p>
@@ -1043,11 +1143,6 @@ function ResidentsContent() {
                     value={viewingResident.purok}
                   />
                   <InfoField
-                    icon={<Home className="w-3 h-3" />}
-                    label="Household"
-                    value={viewingResident.household_number || viewingResident.household_id}
-                  />
-                  <InfoField
                     icon={<User className="w-3 h-3" />}
                     label="Sex"
                     value={viewingResident.sex}
@@ -1056,6 +1151,11 @@ function ResidentsContent() {
                     icon={<User className="w-3 h-3" />}
                     label="Civil Status"
                     value={viewingResident.civil_status}
+                  />
+                  <InfoField
+                    icon={<User className="w-3 h-3" />}
+                    label="Occupation"
+                    value={viewingResident.occupation}
                   />
                   <InfoField
                     icon={<ShieldCheck className="w-3 h-3" />}
@@ -1069,21 +1169,139 @@ function ResidentsContent() {
                   />
                 </div>
 
-                {/* Emergency Contact */}
-                {viewingResident.emergency_contact_name && (
-                  <div>
-                    <h4 className="text-sm font-bold text-gray-900 mb-2">Emergency Contact</h4>
-                    <div className="bg-red-50 border border-red-100 p-3 rounded-lg text-sm">
-                      <p className="font-bold text-gray-900">
-                        {viewingResident.emergency_contact_name}
-                      </p>
-                      <p className="text-gray-600">
-                        {viewingResident.emergency_contact_number} •{' '}
-                        {viewingResident.emergency_contact_relationship}
-                      </p>
-                    </div>
+                {/* Household Information */}
+                <div>
+                  <h4 className="text-sm font-bold text-gray-900 mb-2">Household Information</h4>
+                  <div className="grid grid-cols-2 gap-4 bg-gray-50 p-4 rounded-lg">
+                    <InfoField
+                      icon={<Home className="w-3 h-3" />}
+                      label="Household ID"
+                      value={viewingResident.household_number || viewingResident.household_id}
+                    />
+                    <InfoField
+                      icon={<User className="w-3 h-3" />}
+                      label="Head of Household"
+                      value={viewingResident.household_head}
+                    />
+                    <InfoField
+                      icon={<User className="w-3 h-3" />}
+                      label="Total Family Members"
+                      value={viewingResident.household_members}
+                    />
+                    <InfoField
+                      icon={<User className="w-3 h-3" />}
+                      label="Relationship"
+                      value={
+                        viewingResident.household_relationship
+                          ? `${viewingResident.household_relationship}${
+                              viewingResident.is_dependent ? ' (Dependent)' : ''
+                            }`
+                          : viewingResident.is_dependent
+                          ? 'Dependent'
+                          : 'Head'
+                      }
+                    />
                   </div>
-                )}
+                </div>
+
+                {/* Valid ID & Verification Audit Trail */}
+                <div>
+                  <h4 className="text-sm font-bold text-gray-900 mb-2">
+                    Valid ID &amp; Verification
+                  </h4>
+                  <div className="bg-[#E8F5F1] border border-[#0A3A2A]/20 p-3 rounded-lg text-sm space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-gray-900">
+                        {viewingResident.valid_id_uploaded || viewingResident.id_url
+                          ? 'Valid ID Uploaded'
+                          : 'No Valid ID Uploaded'}
+                      </span>
+                      {viewingResident.id_url && (
+                        <a
+                          href={viewingResident.id_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs font-bold text-[#0A3A2A] underline"
+                        >
+                          View ID
+                        </a>
+                      )}
+                    </div>
+                    {(verifierName || viewingResident.verified_at) && (
+                      <p className="text-xs text-gray-600">
+                        Reviewed by {verifierName || 'Barangay Staff'}
+                        {viewingResident.verified_at
+                          ? ` on ${new Date(viewingResident.verified_at).toLocaleDateString()}`
+                          : ''}
+                      </p>
+                    )}
+                    {viewingResident.verification_notes && (
+                      <p className="text-xs text-gray-700 italic">
+                        Notes: &ldquo;{viewingResident.verification_notes}&rdquo;
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Emergency Contact */}
+                <div>
+                  <h4 className="text-sm font-bold text-gray-900 mb-2">Emergency Contact</h4>
+                  <div className="bg-red-50 border border-red-100 p-3 rounded-lg text-sm">
+                    {viewingResident.emergency_contact_name ||
+                    viewingResident.emergency_contact_number ||
+                    viewingResident.emergency_contact_relationship ? (
+                      <>
+                        <p className="font-bold text-gray-900">
+                          {viewingResident.emergency_contact_name || '-'}
+                        </p>
+                        <p className="text-gray-600">
+                          {viewingResident.emergency_contact_number || '-'} •{' '}
+                          {viewingResident.emergency_contact_relationship || '-'}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-xs text-gray-500">No emergency contact provided.</p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Correction Requests */}
+                <div>
+                  <h4 className="text-sm font-bold text-gray-900 mb-2">
+                    Correction Requests ({residentCorrections.length})
+                  </h4>
+                  {residentCorrections.length === 0 ? (
+                    <p className="text-xs text-gray-500">No correction requests yet.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {residentCorrections.map((c: any) => (
+                        <div
+                          key={c.id}
+                          className="flex justify-between items-center gap-2 p-2 border border-gray-100 rounded text-sm"
+                        >
+                          <div>
+                            <p className="font-semibold text-gray-900">
+                              {c.field_name === 'fullname' ? 'Full Name' : 'Date of Birth'}:{' '}
+                              {c.requested_value}
+                            </p>
+                            {c.reason && <p className="text-xs text-gray-500">{c.reason}</p>}
+                          </div>
+                          <span
+                            className={`text-xs font-bold px-2 py-1 rounded ${
+                              c.status === 'Approved'
+                                ? 'bg-green-100 text-green-700'
+                                : c.status === 'Rejected'
+                                ? 'bg-red-100 text-red-700'
+                                : 'bg-yellow-100 text-yellow-700'
+                            }`}
+                          >
+                            {c.status || 'Pending'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
 
                 {/* Requests */}
                 <div>
@@ -1137,14 +1355,16 @@ function InfoField({
 }: {
   icon: React.ReactNode
   label: string
-  value: string
+  value?: string | number | null
 }) {
   return (
     <div>
       <p className="text-xs font-semibold text-gray-500 uppercase flex items-center gap-1">
         {icon} {label}
       </p>
-      <p className="text-sm font-medium text-gray-900">{value || '-'}</p>
+      <p className="text-sm font-medium text-gray-900">
+        {value !== null && value !== undefined && value !== '' ? value : '-'}
+      </p>
     </div>
   )
 }
